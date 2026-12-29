@@ -32,7 +32,10 @@
    - Использовать `com.unity.cinemachine` ветки `2.10.x` (или аккуратно мигрировать `CinemachineVirtualCamera`), чтобы сохранить существующие камеры в сценах.
    - Устаревшие API (`FindObjectOfType` и т.п.) заменять на Unity 6 аналоги (`FindFirstObjectByType`) без предупреждений компилятора.
 3. **Чистая физика и тесты:** математические расчёты каждой ЛР выделять в чистые C#-классы без `MonoBehaviour` и покрывать NUnit EditMode-тестами строго по `docs/MATH_MODELS.md`.
-4. **Проверка перед сдачей каждой задачи:**
-   - 0 ошибок компиляции Unity (`Unity.exe -batchmode -quit -projectPath ... -logFile ...`);
-   - прогон EditMode-тестов (для задач с расчётами/логикой);
+4. **Работа через официальный `unity` CLI `1.4.0` + `com.unity.pipeline` (`1.2.0`, начиная с Фазы 6):**
+   - Обязательно читай скиллы `using-unity` → `unity-cli` и `unity-pipeline` перед работой с Unity!
+   - Используй установленный `unity` CLI `1.4.0` (`--project-path "C:\Users\mrart\Документы\Fork\WaveLabs"`) с пакетом `com.unity.pipeline` (`1.2.0`) против открытого Unity `6000.2.8f1` Editor: `unity command script recompile`, `unity command test run`, `unity command scene/gameobject/component`, `unity command editor.playmode`, `unity command script eval`, `unity command capture game_view`, `unity command console status` (не изобретай самописные скриншотеры и не гоняй WebGL-сборки на промежуточных шагах!).
+5. **Проверка перед сдачей каждой задачи:**
+   - `unity command console status` — 0 ошибок компиляции и 0 console errors;
+   - прогон EditMode/PlayMode тестов (`unity command test run`);
    - краткий отчёт об изменённых файлах и результатах верификации для передачи архитектору-верификатору.
