@@ -1475,6 +1475,58 @@ namespace WaveProject.Tests.EditMode
 			Assert.IsTrue(runtimeClone == null, "Runtime clone should be destroyed once last Outline referencing it is destroyed.");
 		}
 
+		[Test]
+		public void T65_InputController_OverlayBlocking_RefCountsMultipleOverlaysIndependently()
+		{
+			InputController inputController = CreateAndRegisterServices(out _);
+			object overlayA = new object();
+			object overlayB = new object();
+
+			Assert.IsFalse(inputController.IsUserInputBlocked);
+
+			inputController.SetOverlayInputBlocked(overlayA, true);
+			Assert.IsTrue(inputController.IsUserInputBlocked);
+
+			inputController.SetOverlayInputBlocked(overlayB, true);
+			Assert.IsTrue(inputController.IsUserInputBlocked);
+
+			// Closing overlayA must keep input blocked because overlayB is still open
+			inputController.SetOverlayInputBlocked(overlayA, false);
+			Assert.IsTrue(inputController.IsUserInputBlocked);
+
+			// Closing overlayB unblocks input
+			inputController.SetOverlayInputBlocked(overlayB, false);
+			Assert.IsFalse(inputController.IsUserInputBlocked);
+
+			// Explicit BlockUserInput stays independent of overlay ref-count
+			inputController.BlockUserInput(true);
+			inputController.SetOverlayInputBlocked(overlayA, true);
+			inputController.SetOverlayInputBlocked(overlayA, false);
+			Assert.IsTrue(inputController.IsUserInputBlocked);
+			inputController.BlockUserInput(false);
+			Assert.IsFalse(inputController.IsUserInputBlocked);
+		}
+
+		[Test]
+		public void T65_PlateUiView_TypingDoesNotOverwriteTextMidEdit_AndOnEndEditFormatsClampedValue()
+		{
+			PlateUiRig rig = CreatePlateUiRig("PlateUiTyping");
+			float lastLength = -1f;
+			rig.View.Init(() => { }, () => { }, 1f, 200f, 0.1f, 5f, 2f, 10f);
+			rig.View.LengthChanged += v => lastLength = v;
+
+			// Typing "5" updates slider & callback without clobbering text to "5.00"
+			rig.LengthText.text = "5";
+			Assert.AreEqual("5", rig.LengthText.text);
+			Assert.AreEqual(5f, rig.LengthSlider.value, 1e-4f);
+			Assert.AreEqual(5f, lastLength, 1e-4f);
+
+			// Completing edit via onEndEdit formats the clamped value cleanly
+			rig.LengthText.onEndEdit.Invoke("50");
+			Assert.AreEqual(50f, rig.LengthSlider.value, 1e-4f);
+			Assert.AreEqual(50f.ToString("F", CultureInfo.CurrentCulture), rig.LengthText.text);
+		}
+
 		#endregion
 	}
 }

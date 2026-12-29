@@ -1985,5 +1985,586 @@ namespace WaveProject.Tests.PlayMode
 		}
 
 		#endregion
+
+		#region 10. T6.5 — AI Playtest Regression Tests (Raycast, UI Blocking, Camera & Student Scenarios)
+
+		[UnityTest]
+		public IEnumerator T65_AllFourLabs_RaycastHygiene_ZeroDeadLayer6Colliders_AndAllActiveControlsReachable()
+		{
+			Type selectableType = GetRuntimeType("WaveProject.Interaction.ISelectable");
+			Type outlineType = GetRuntimeType("Outline");
+			const int layer6Mask = 1 << 6;
+
+			foreach (string sceneName in new[] { "Lab1", "Lab2", "Lab3", "Lab4" })
+			{
+				yield return LoadSceneAndTick(sceneName, 8);
+
+				Camera cam = Camera.main;
+				Assert.IsNotNull(cam, $"{sceneName}: Camera.main is null.");
+
+				// 1. Verify zero dead layer-6 colliders and every active layer-6 control is reachable by Camera.main raycast
+				Collider[] allCols = UnityEngine.Object.FindObjectsByType<Collider>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+				int checkedActiveControls = 0;
+
+				foreach (Collider col in allCols)
+				{
+					if (col.gameObject.layer != 6)
+					{
+						continue;
+					}
+
+					Component selectable = col.GetComponent(selectableType);
+					Assert.IsNotNull(selectable, $"{sceneName}: Dead layer-6 collider '{col.name}' has no ISelectable.");
+
+					if (!col.gameObject.activeInHierarchy || !col.enabled)
+					{
+						continue;
+					}
+
+					checkedActiveControls++;
+					Component outline = col.GetComponent(outlineType);
+					Assert.IsNotNull(outline, $"{sceneName}: Active layer-6 control '{col.name}' is missing Outline.");
+
+					Bounds b = col.bounds;
+					bool hitSelf = false;
+					float[] ts = { 0.2f, 0.5f, 0.8f };
+					foreach (float tx in ts)
+					{
+						foreach (float ty in ts)
+						{
+							foreach (float tz in ts)
+							{
+								Vector3 pt = new Vector3(
+									Mathf.Lerp(b.min.x, b.max.x, tx),
+									Mathf.Lerp(b.min.y, b.max.y, ty),
+									Mathf.Lerp(b.min.z, b.max.z, tz));
+								Vector3 vp = cam.WorldToViewportPoint(pt);
+								if (vp.z <= 0f || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f)
+								{
+									continue;
+								}
+
+								Ray ray = cam.ScreenPointToRay(cam.WorldToScreenPoint(pt));
+								if (Physics.Raycast(ray, out RaycastHit hit, 1000f, layer6Mask) && hit.collider == col)
+								{
+									hitSelf = true;
+									break;
+								}
+							}
+
+							if (hitSelf) break;
+						}
+
+						if (hitSelf) break;
+					}
+
+					Assert.IsTrue(hitSelf, $"{sceneName}: Active layer-6 control '{col.name}' was never hit by Physics.Raycast from Camera.main.");
+				}
+
+				Assert.GreaterOrEqual(checkedActiveControls, 9, $"{sceneName}: Expected at least 9 active clickable controls.");
+
+				// 2. Verify ZeroOffsetHandler is NOT blocked by lamp_zero on layer 6
+				Component receiver = (Component)FindSingleRuntimeObject("WaveProject.Station.Receiver");
+				Transform lampZero = receiver.transform.Find("Model/Receiver/lamp_zero");
+				if (lampZero != null)
+				{
+					Assert.AreNotEqual(6, lampZero.gameObject.layer, $"{sceneName}: lamp_zero must not be on layer 6.");
+				}
+
+				Transform lampPower = receiver.transform.Find("Model/Receiver/lamp_power");
+				if (lampPower != null)
+				{
+					Assert.AreNotEqual(6, lampPower.gameObject.layer, $"{sceneName}: lamp_power must not be on layer 6.");
+				}
+
+				// 3. Lab4 specific: unused PowerHandler off layer 6; WireConnector and both waveguide sections hit by raycast
+				if (sceneName == "Lab4")
+				{
+					Component generator = (Component)FindSingleRuntimeObject("WaveProject.Station.Generator");
+					Transform unusedPh = generator.transform.Find("Model/Generator/PowerHandler");
+					Assert.IsNotNull(unusedPh);
+					Assert.AreNotEqual(6, unusedPh.gameObject.layer, "Lab4: Unused PowerHandler must not be on layer 6.");
+
+					Component powerUnit = (Component)FindSingleRuntimeObject("WaveProject.PowerUnit");
+					Transform genSec = GetProperty<Transform>(powerUnit, "GeneratorWaveguideSection");
+					Transform recSec = GetProperty<Transform>(powerUnit, "ReceiverWaveguideSection");
+					Transform wireConn = generator.transform.Find("Model/Generator/WireConnector");
+					Assert.IsNotNull(wireConn);
+
+					foreach (Transform target in new[] { wireConn, genSec, recSec })
+					{
+						Collider col = target.GetComponent<Collider>();
+						Assert.IsNotNull(col, $"Lab4: '{target.name}' missing collider.");
+						Ray ray = cam.ScreenPointToRay(cam.WorldToScreenPoint(col.bounds.center));
+						Assert.IsTrue(
+							Physics.Raycast(ray, out RaycastHit hit, 1000f, layer6Mask) && hit.collider == col,
+							$"Lab4: Center raycast failed to hit '{target.name}'.");
+					}
+				}
+			}
+
+			AssertNoCapturedErrors("T65_AllFourLabs_RaycastHygiene_ZeroDeadLayer6Colliders_AndAllActiveControlsReachable");
+		}
+
+		[UnityTest]
+		public IEnumerator T65_AllFourLabs_MenuAndHelpUI_DoubleClick_AnchoredPos_OverlayLock_AndFovChanger()
+		{
+			foreach (string sceneName in new[] { "Lab1", "Lab2", "Lab3", "Lab4" })
+			{
+				yield return LoadSceneAndTick(sceneName, 6);
+
+				Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputCtrl));
+				object menuView = FindSingleRuntimeObject("WaveProject.UI.MenuUIView", includeInactive: true);
+				object helpView = FindSingleRuntimeObject("WaveProject.HelpUIView", includeInactive: true);
+
+				RectTransform menuRt = GetField<RectTransform>(menuView, "_menu");
+				Button settingsBtn = GetField<Button>(menuView, "_settingsButton");
+				Button settingsHideBtn = GetField<Button>(menuView, "_settingsHideMenu");
+				float menuStartX = menuRt.anchoredPosition.x;
+
+				RectTransform helpRt = GetField<RectTransform>(helpView, "_menu");
+				Button helpBtn = GetField<Button>(helpView, "_helpButton");
+				Button helpHideBtn = GetField<Button>(helpView, "_helpHideMenu");
+				float helpStartX = helpRt.anchoredPosition.x;
+
+				// 1. Cached hidden positions match anchoredPosition.x (no 960px localPosition mismatch)
+				Assert.AreEqual(menuStartX, GetField<float>(menuView, "_xHidedPosition"), 1f, $"{sceneName}: MenuUIView _xHidedPosition must match anchoredPosition.x.");
+				Assert.AreEqual(helpStartX, GetField<float>(helpView, "_xHidedPosition"), 1f, $"{sceneName}: HelpUIView _xHidedPosition must match anchoredPosition.x.");
+
+				// 2. Open MenuUIView + rapid double-click during animation -> blocks 3D input, finishes cleanly
+				Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+				settingsBtn.onClick.Invoke();
+				yield return null;
+				Assert.IsTrue(GetField<bool>(menuView, "_inProcess"), $"{sceneName}: MenuUIView should be animating.");
+				Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), $"{sceneName}: Opening MenuUIView must block 3D input.");
+				settingsBtn.onClick.Invoke(); // rapid double-click mid-animation must be ignored cleanly
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsFalse(GetField<bool>(menuView, "_inProcess"), $"{sceneName}: MenuUIView _inProcess must clear after animation.");
+				Assert.IsTrue(GetField<bool>(menuView, "_opened"));
+
+				// 3. Open HelpUIView while MenuUIView is STILL open (ref-counted overlay lock test)
+				helpBtn.onClick.Invoke();
+				yield return null;
+				helpBtn.onClick.Invoke(); // rapid double-click
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsFalse(GetField<bool>(helpView, "_inProcess"));
+				Assert.IsTrue(GetField<bool>(helpView, "_opened"));
+				Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+				// 4. Close ONLY MenuUIView via Settings toggle button -> anchoredPos returns to menuStartX, input & shared backdrop stay active while HelpUIView is open
+				settingsBtn.onClick.Invoke();
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsFalse(GetField<bool>(menuView, "_opened"));
+				Assert.IsFalse(GetField<bool>(menuView, "_inProcess"));
+				Assert.AreEqual(menuStartX, menuRt.anchoredPosition.x, 1f, $"{sceneName}: MenuUIView did not return to initial anchoredPosition.x.");
+				Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), $"{sceneName}: Input must remain blocked while HelpUIView is still open.");
+				Assert.IsTrue(helpHideBtn.gameObject.activeSelf, $"{sceneName}: Shared backdrop button must stay active while HelpUIView is still open.");
+
+				// 5. Close HelpUIView via backdrop button -> anchoredPos returns to helpStartX, backdrop hides, input cleanly unblocks
+				helpHideBtn.onClick.Invoke();
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsFalse(GetField<bool>(helpView, "_opened"));
+				Assert.IsFalse(GetField<bool>(helpView, "_inProcess"));
+				Assert.AreEqual(helpStartX, helpRt.anchoredPosition.x, 1f, $"{sceneName}: HelpUIView did not return to initial anchoredPosition.x.");
+				Assert.IsFalse(helpHideBtn.gameObject.activeSelf, $"{sceneName}: Shared backdrop must hide once all overlays are closed.");
+				Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), $"{sceneName}: Input must unblock once all UI panels close.");
+
+				// 6. Verify FovChanger smoothly converges to new target and back (WaitUntil fix)
+				object fovChanger = FindSingleRuntimeObject("WaveProject.UserInput.FovChanger");
+				object vcam = GetField<object>(fovChanger, "_camera");
+				SetField(fovChanger, "_fovTarget", 35f);
+				float waitStart = Time.realtimeSinceStartup;
+				while (Time.realtimeSinceStartup - waitStart < 1.5f)
+				{
+					object lens = FindField(vcam.GetType(), "m_Lens").GetValue(vcam);
+					float fov = (float)lens.GetType().GetField("FieldOfView").GetValue(lens);
+					if (Mathf.Abs(fov - 35f) < 0.5f) break;
+					yield return null;
+				}
+				object lensZoomed = FindField(vcam.GetType(), "m_Lens").GetValue(vcam);
+				float zoomedFov = (float)lensZoomed.GetType().GetField("FieldOfView").GetValue(lensZoomed);
+				Assert.AreEqual(35f, zoomedFov, 1f, $"{sceneName}: FovChanger must converge to 35 deg.");
+
+				SetField(fovChanger, "_fovTarget", 60f);
+				waitStart = Time.realtimeSinceStartup;
+				while (Time.realtimeSinceStartup - waitStart < 1.5f)
+				{
+					object lens = FindField(vcam.GetType(), "m_Lens").GetValue(vcam);
+					float fov = (float)lens.GetType().GetField("FieldOfView").GetValue(lens);
+					if (Mathf.Abs(fov - 60f) < 0.5f) break;
+					yield return null;
+				}
+				object lensRestored = FindField(vcam.GetType(), "m_Lens").GetValue(vcam);
+				float restoredFov = (float)lensRestored.GetType().GetField("FieldOfView").GetValue(lensRestored);
+				Assert.AreEqual(60f, restoredFov, 1f, $"{sceneName}: FovChanger must restore cleanly to 60 deg.");
+			}
+
+			AssertNoCapturedErrors("T65_AllFourLabs_MenuAndHelpUI_DoubleClick_AnchoredPos_OverlayLock_AndFovChanger");
+		}
+
+		[UnityTest]
+		public IEnumerator T65_Lab1_StudentFlow_InsertRemoveUI_ZeroJumpZeroDrift_AndLongitudinalMinima()
+		{
+			yield return LoadSceneAndTick("Lab1", 6);
+
+			Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputCtrl));
+			object gen = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object rec = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			object station = FindSingleRuntimeObject("WaveProject.CarriageStation");
+			object insertCtrl = FindSingleRuntimeObject("WaveProject.InsertableWaveguidesController");
+
+			object insertUi = GetField<object>(insertCtrl, "_insertUiView");
+			object removeUi = GetField<object>(insertCtrl, "_removeInsertUIView");
+			object selectBtn = GetField<object>(insertCtrl, "_selectWaveguidesButton");
+			GameObject movingBody = GetField<GameObject>(insertCtrl, "_movingBody");
+			TMP_Dropdown dropdown = GetField<TMP_Dropdown>(insertUi, "_insertTypeDropdown");
+			Button longBtn = GetField<Button>(insertUi, "_longButton");
+			Button crossBtn = GetField<Button>(insertUi, "_crossButton");
+			Button backBtn = GetField<Button>(insertUi, "_backButton");
+			Button removeBtn = GetField<Button>(removeUi, "_button");
+			Component longCarriage = GetField<Component>(station, "_longCarriage");
+			Component piston = GetField<Component>(station, "_piston");
+
+			Quaternion initRot = movingBody.transform.rotation;
+			Vector3 initPos = movingBody.transform.position;
+
+			// 1. SelectInsert blocks input; Back unblocks input cleanly
+			InvokeMethod(selectBtn, "CustomUpdate", Vector2.zero);
+			yield return null;
+			Assert.IsTrue(((Component)insertUi).gameObject.activeSelf);
+			Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), "Lab1 SelectInsert must block 3D input while InsertUIView is open.");
+			backBtn.onClick.Invoke();
+			yield return null;
+			Assert.IsFalse(((Component)insertUi).gameObject.activeSelf);
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), "Lab1 Back must unblock 3D input.");
+
+			// 2. Insert Pin into Longitudinal, move carriage to 0.9, then Remove -> zero teleport jump & zero rotation drift
+			InvokeMethod(selectBtn, "CustomUpdate", Vector2.zero);
+			dropdown.value = 0;
+			longBtn.onClick.Invoke();
+			float t0 = Time.realtimeSinceStartup;
+			while (GetField<bool>(insertCtrl, "_inProcess") && Time.realtimeSinceStartup - t0 < 3f) yield return null;
+			yield return null;
+			Assert.IsTrue(GetField<bool>(station, "longInsert"));
+			Assert.IsFalse(GetField<bool>(station, "loopInsert"));
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+			// Move carriage far away before removing
+			InvokeMethod(longCarriage, "SetDefaultPosition", 0.95f);
+			yield return null;
+			Vector3 posBeforeRemove = movingBody.transform.position;
+			removeBtn.onClick.Invoke();
+			yield return null;
+			float firstFrameJump = Vector3.Distance(posBeforeRemove, movingBody.transform.position);
+			Assert.Less(firstFrameJump, 0.08f, $"Lab1 RemoveInsert teleported probe by {firstFrameJump:F4} m instead of animating from live carriage position.");
+
+			t0 = Time.realtimeSinceStartup;
+			while (GetField<bool>(insertCtrl, "_inProcess") && Time.realtimeSinceStartup - t0 < 3f) yield return null;
+			yield return null;
+			Assert.Less(Vector3.Distance(initPos, movingBody.transform.position), 0.005f, "Lab1 probe must return to exact rest position.");
+			Assert.Less(Quaternion.Angle(initRot, movingBody.transform.rotation), 0.1f, "Lab1 probe must return with zero cumulative rotation drift.");
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+			// 3. Insert Loop into Transverse and Remove -> zero drift & clean re-enable of select button
+			InvokeMethod(selectBtn, "CustomUpdate", Vector2.zero);
+			dropdown.value = 1;
+			crossBtn.onClick.Invoke();
+			t0 = Time.realtimeSinceStartup;
+			while (GetField<bool>(insertCtrl, "_inProcess") && Time.realtimeSinceStartup - t0 < 3f) yield return null;
+			yield return null;
+			Assert.IsTrue(GetField<bool>(station, "crossInsert"));
+			Assert.IsTrue(GetField<bool>(station, "loopInsert"));
+
+			removeBtn.onClick.Invoke();
+			t0 = Time.realtimeSinceStartup;
+			while (GetField<bool>(insertCtrl, "_inProcess") && Time.realtimeSinceStartup - t0 < 3f) yield return null;
+			yield return null;
+			Assert.Less(Quaternion.Angle(initRot, movingBody.transform.rotation), 0.1f);
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+			// 4. Measure longitudinal standing-wave minima spacing at 9000 MHz -> matches lambda_g/2 within < 1 mm
+			InvokeMethod(GetField<object>(gen, "_frequencyHandle"), "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(GetField<object>(gen, "_powerHandle"), "SetDefaultValue", 70f, 0f, 100f);
+			InvokeMethod(GetField<object>(rec, "_scaleFactorHandle"), "SetDefaultValue", 1f, 0f, 2f);
+			InvokeMethod(GetField<object>(rec, "_zeroOffsetHandle"), "SetDefaultValue", 0f, 0f, 15f);
+			InvokeMethod(gen, "ToggleEnabling", true);
+			InvokeMethod(rec, "TogglePower", true);
+			InvokeMethod(piston, "SetDefaultPosition", 0f);
+			SetField(station, "longInsert", true);
+			SetField(station, "crossInsert", false);
+			SetField(station, "loopInsert", false);
+
+			var minimaMm = new List<double>();
+			double[] vals = new double[173];
+			double[] zs = new double[173];
+			for (int mm = 0; mm <= 172; mm++)
+			{
+				InvokeMethod(longCarriage, "SetDefaultPosition", mm / 172f);
+				InvokeMethod(station, "Update");
+				yield return null;
+				zs[mm] = (float)InvokeMethod(station, "GetLongOffset") * 1000.0;
+				vals[mm] = GetField<float>(rec, "_result");
+			}
+			for (int i = 1; i < 172; i++)
+			{
+				if (vals[i] <= vals[i - 1] && vals[i] <= vals[i + 1] && vals[i] < 5.0)
+				{
+					minimaMm.Add(zs[i]);
+				}
+			}
+
+			Assert.GreaterOrEqual(minimaMm.Count, 5);
+			double avgDz = (minimaMm[minimaMm.Count - 1] - minimaMm[0]) / (minimaMm.Count - 1);
+			double lambdaG = (double)InvokeStaticWithDefaults("WaveProject.PhysicsModels.Lab1Math", "CalculateWaveguideWavelengthFromMHz", 9000.0);
+			Assert.AreEqual(lambdaG * 500.0, avgDz, 1.0, "Lab1 measured longitudinal minima spacing must match lambda_g/2 within 1 mm.");
+
+			AssertNoCapturedErrors("T65_Lab1_StudentFlow_InsertRemoveUI_ZeroJumpZeroDrift_AndLongitudinalMinima");
+		}
+
+		[UnityTest]
+		public IEnumerator T65_Lab2_StudentFlow_BackRestoresConnectorAndReclick_AndSteppedSmoothSwitch()
+		{
+			yield return LoadSceneAndTick("Lab2", 6);
+
+			Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputCtrl));
+			object station = FindSingleRuntimeObject("WaveProject.RotatableStation");
+			object calc = FindSingleRuntimeObject("WaveProject.Lab2Calculation");
+			Component choiceUi = GetField<Component>(station, "_connectorUiView");
+			Component vcam = GetField<Component>(station, "_virtualCamera");
+			Component smoothBtn = GetField<Component>(station, "_smoothConnectorButton");
+			Component steppedBtn = GetField<Component>(station, "_steppedConnectorButton");
+			Button backBtn = GetField<Button>(choiceUi, "_backButton");
+			Button steppedUiBtn = GetField<Button>(choiceUi, "_steppedButton");
+			Button smoothUiBtn = GetField<Button>(choiceUi, "_smoothButton");
+			Transform smoothBase = GetField<Transform>(smoothBtn, "_basePoint");
+			Transform smoothLeft = GetField<Transform>(smoothBtn, "_leftPoint");
+
+			// 1. Click smooth connector -> MoveUp -> FinishConnectorRemoving -> click Back
+			InvokeMethod(smoothBtn, "CustomUpdate", Vector2.zero);
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+			Assert.IsTrue(vcam.gameObject.activeSelf);
+			Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+			smoothBtn.transform.position = smoothLeft.position;
+			InvokeMethod(station, "FinishConnectorRemoving");
+			yield return null;
+			Assert.IsTrue(choiceUi.gameObject.activeSelf);
+
+			// Click Back -> must return connector to _basePoint, restore _buttonMode=true, disable vcam, unblock input!
+			backBtn.onClick.Invoke();
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+
+			Assert.IsFalse(choiceUi.gameObject.activeSelf);
+			Assert.IsFalse(vcam.gameObject.activeSelf);
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+			Assert.IsTrue(GetField<bool>(smoothBtn, "_buttonMode"), "Lab2 Back must restore _buttonMode=true so user can click connector again.");
+			Assert.Less(Vector3.Distance(smoothBtn.transform.position, smoothBase.position), 0.01f,
+				"Lab2 Back must dock connector back onto _basePoint instead of leaving it floating.");
+
+			// 2. Re-click connector after Back -> switch to Stepped -> finish inserting -> switch back to Smooth
+			InvokeMethod(smoothBtn, "CustomUpdate", Vector2.zero);
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+			Assert.IsTrue(vcam.gameObject.activeSelf, "Connector must be clickable again after Back.");
+
+			InvokeMethod(station, "FinishConnectorRemoving");
+			steppedUiBtn.onClick.Invoke();
+			yield return null;
+			Assert.IsFalse(GetField<bool>(calc, "_isConnectionSmooth"));
+			Assert.IsTrue(steppedBtn.gameObject.activeInHierarchy);
+
+			InvokeMethod(station, "FinishConnectorInserting");
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+			Assert.IsFalse(vcam.gameObject.activeSelf);
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+			Assert.IsTrue(GetField<bool>(steppedBtn, "_buttonMode"));
+			Assert.Less(Vector3.Distance(steppedBtn.transform.position, GetField<Transform>(steppedBtn, "_basePoint").position), 0.01f);
+
+			// Switch back to Smooth
+			InvokeMethod(steppedBtn, "CustomUpdate", Vector2.zero);
+			DOTween.CompleteAll(withCallbacks: true);
+			InvokeMethod(station, "FinishConnectorRemoving");
+			smoothUiBtn.onClick.Invoke();
+			InvokeMethod(station, "FinishConnectorInserting");
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+			Assert.IsTrue(GetField<bool>(calc, "_isConnectionSmooth"));
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+			AssertNoCapturedErrors("T65_Lab2_StudentFlow_BackRestoresConnectorAndReclick_AndSteppedSmoothSwitch");
+		}
+
+		[UnityTest]
+		public IEnumerator T65_Lab3_StudentFlow_TypingNoOverwrite_BackCancelsWait_AndSecondInsertResetsPose()
+		{
+			yield return LoadSceneAndTick("Lab3", 6);
+
+			Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputCtrl));
+			object plateGen = FindSingleRuntimeObject("WaveProject.Station.PlateLogic.PlateGenerator");
+			object gen = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object rec = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			object calc = FindSingleRuntimeObject("WaveProject.Lab3Calculation");
+
+			Component plateUi = GetField<Component>(plateGen, "_plateUiView");
+			Component removeUi = GetField<Component>(plateGen, "_removePlateUIView");
+			Component vcam = GetField<Component>(plateGen, "_virtualCamera");
+			object metalBtn = GetField<object>(plateGen, "_selectMetalButton");
+			Component metalPlate = GetField<Component>(plateGen, "_metalPlate");
+			Button backBtn = GetField<Button>(plateUi, "_backButton");
+			Button createBtn = GetField<Button>(plateUi, "_createButton");
+			Button removeBtn = GetField<Button>(removeUi, "_button");
+			TMP_InputField lenInput = GetField<TMP_InputField>(plateUi, "_lengthText");
+			Slider lenSlider = GetField<Slider>(plateUi, "_lengthSlider");
+			Slider thkSlider = GetField<Slider>(plateUi, "_thicknessSlider");
+
+			// 1. Click Metal then immediately Back BEFORE 1s delay -> delayed coroutine must be cancelled!
+			InvokeMethod(metalBtn, "CustomUpdate", Vector2.zero);
+			yield return null;
+			Assert.IsTrue(vcam.gameObject.activeSelf);
+			Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+			backBtn.onClick.Invoke();
+			yield return new WaitForSeconds(1.25f);
+			Assert.IsFalse(plateUi.gameObject.activeSelf, "Lab3 Back during delay must cancel pending PlateUiView activation.");
+			Assert.IsFalse(vcam.gameObject.activeSelf);
+			Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+			// 2. Open Metal UI -> typing "5" must NOT overwrite text to "5.00" during onValueChanged
+			InvokeMethod(metalBtn, "CustomUpdate", Vector2.zero);
+			yield return new WaitForSeconds(1.15f);
+			Assert.IsTrue(plateUi.gameObject.activeSelf);
+			lenInput.text = "5";
+			yield return null;
+			Assert.AreEqual("5", lenInput.text, "Lab3 PlateUiView must not overwrite input text mid-typing.");
+			Assert.AreEqual(5f, lenSlider.value, 1e-3f);
+			lenInput.text = "50";
+			yield return null;
+			Assert.AreEqual("50", lenInput.text);
+			Assert.AreEqual(50f, lenSlider.value, 1e-3f);
+
+			// 3. Insert Metal plate -> simulate dragging child PlateModel to _correctPoint -> Remove -> Re-insert
+			thkSlider.value = 3f;
+			yield return null;
+			Assert.IsTrue(createBtn.interactable);
+			createBtn.onClick.Invoke();
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+
+			Component plateModel = GetProperty<Component>(metalPlate, "MovementInteractable");
+			Transform correctPt = GetField<Transform>(plateModel, "_correctPoint");
+			plateModel.transform.position = correctPt.position;
+			InvokeMethod(plateGen, "FinishPlateInserting");
+			yield return null;
+			Assert.IsTrue(removeUi.gameObject.activeSelf);
+
+			// Remove plate -> must reset child PlateModel localPosition back to zero
+			removeBtn.onClick.Invoke();
+			yield return null;
+			Assert.Less(plateModel.transform.localPosition.magnitude, 1e-3f,
+				"Lab3 Plate.Hide must reset child PlateModel localPosition so second insert doesn't skip dragging.");
+
+			// Second Metal insert starts cleanly from default pose (not already at _correctPoint)
+			InvokeMethod(metalBtn, "CustomUpdate", Vector2.zero);
+			yield return new WaitForSeconds(1.15f);
+			createBtn.onClick.Invoke();
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+			Assert.Greater(Mathf.Abs(plateModel.transform.position.z - correctPt.position.z), 0.1f,
+				"Lab3 second plate insertion must start at StartPoint, not already at _correctPoint.");
+			InvokeMethod(plateGen, "FinishPlateInserting");
+			removeBtn.onClick.Invoke();
+
+			// 4. Extreme values l=200mm, t=5mm, f=7500MHz -> zero NaN
+			InvokeMethod(GetField<object>(gen, "_frequencyHandle"), "SetDefaultValue", 7500f, 7500f, 10500f);
+			InvokeMethod(gen, "ToggleEnabling", true);
+			InvokeMethod(rec, "TogglePower", true);
+			Type ptEnum = GetRuntimeType("WaveProject.Station.PlateLogic.Plates.PlateType");
+			InvokeMethod(calc, "SetPhaseShiftPlate", Enum.Parse(ptEnum, "Dielectric"), 200f, 5f, 10f);
+			yield return null;
+			yield return null;
+			Assert.IsFalse(float.IsNaN(GetField<float>(rec, "_result")), "Lab3 extreme dielectric at 7500 MHz must not produce NaN.");
+
+			AssertNoCapturedErrors("T65_Lab3_StudentFlow_TypingNoOverwrite_BackCancelsWait_AndSecondInsertResetsPose");
+		}
+
+		[UnityTest]
+		public IEnumerator T65_Lab4_StudentFlow_TenthDbGammaRecoveryWithin02Db()
+		{
+			yield return LoadSceneAndTick("Lab4", 6);
+
+			object gen = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object rec = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			object pu = FindSingleRuntimeObject("WaveProject.PowerUnit");
+			object calc = FindSingleRuntimeObject("WaveProject.Lab4Calculation");
+
+			object freqH = GetField<object>(gen, "_frequencyHandle");
+			object dbH = GetField<object>(gen, "_DBWeakeningHandle");
+			object scaleH = GetField<object>(rec, "_scaleFactorHandle");
+			object multH = GetField<object>(rec, "_scaleMultiplierHandle");
+			object zeroH = GetField<object>(rec, "_zeroOffsetHandle");
+			object powH = GetField<object>(pu, "_powerHandle");
+			object horn = GetField<object>(pu, "_rotatableAntenna");
+
+			InvokeMethod(freqH, "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(dbH, "SetDefaultValue", 45.0f, 20f, 80f);
+			InvokeMethod(scaleH, "SetDefaultValue", 1f, 0f, 2f);
+			InvokeMethod(multH, "SetDefaultValue", 1f);
+			InvokeMethod(powH, "SetDefaultValue", 0.5f, 0f, 1f);
+			InvokeMethod(zeroH, "SetDefaultValue", 0f, 0f, 15f);
+			InvokeMethod(gen, "ToggleEnabling", true);
+			InvokeMethod(rec, "TogglePower", true);
+			InvokeMethod(pu, "ToggleEnabling", true);
+			yield return null;
+
+			float beta = (float)InvokeMethod(pu, "GetPolarizationAngle");
+			InvokeMethod(horn, "SetDefaultRotation", beta);
+			yield return null;
+			yield return null;
+
+			float uForward = GetField<float>(rec, "_result");
+			Assert.Greater(uForward, 10f);
+
+			// Swap waveguide sections to Reversed via real UI button
+			InvokeMethod(pu, "OpenChangeWiresMenu");
+			Component changeUi = GetField<Component>(pu, "_changeWireUiView");
+			Button confirmBtn = GetField<Button>(changeUi, "_confirmChangeButton");
+			confirmBtn.onClick.Invoke();
+			DOTween.CompleteAll(withCallbacks: true);
+			yield return null;
+			Assert.IsTrue(GetProperty<bool>(pu, "IsReversed"));
+
+			// Tune attenuation in 0.1 dB steps to match uForward
+			float bestDb = 45.0f;
+			float bestDiff = float.PositiveInfinity;
+			for (float db = 45.0f; db <= 80.0f; db += 0.1f)
+			{
+				float rounded = Mathf.Round(db * 10f) / 10f;
+				InvokeMethod(dbH, "SetDefaultValue", rounded, 20f, 80f);
+				yield return null;
+				float uRev = GetField<float>(rec, "_result");
+				float diff = Mathf.Abs(uRev - uForward);
+				if (diff < bestDiff)
+				{
+					bestDiff = diff;
+					bestDb = rounded;
+				}
+				if (uRev < uForward - 1f) break;
+			}
+
+			float measuredGamma = bestDb - 45.0f;
+			float trueGamma = GetProperty<float>(calc, "FerriteAttenuationDiffDb");
+			Assert.AreEqual(trueGamma, measuredGamma, 0.2f,
+				$"Lab4 0.1 dB student recovery of gamma failed: measured={measuredGamma:F1} dB vs true={trueGamma:F2} dB.");
+
+			AssertNoCapturedErrors("T65_Lab4_StudentFlow_TenthDbGammaRecoveryWithin02Db");
+		}
+
+		#endregion
 	}
 }

@@ -27,6 +27,17 @@ namespace WaveProject.Interaction
 		{
 			Outline ??= GetComponent<Outline>();
 
+			if (!enabled)
+			{
+				return;
+			}
+
+			Collider col = GetComponent<Collider>();
+			if (col != null && !col.enabled)
+			{
+				return;
+			}
+
 			int layer = LayerMask.NameToLayer(IInputSubscriber.LAYER);
 			if (gameObject.layer != layer)
 			{

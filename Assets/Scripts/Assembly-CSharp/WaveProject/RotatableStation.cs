@@ -44,6 +44,8 @@ namespace WaveProject
 
 		private float _moveDuration = 1f;
 
+		private bool _inProcess;
+
 #pragma warning disable CS0414
 		private RoutineService _routines;
 
@@ -156,8 +158,14 @@ namespace WaveProject
 
 		private void SelectConnector()
 		{
+			if (_inProcess)
+			{
+				return;
+			}
+
 			if (_currentInsert != null && _currentInsert._buttonMode)
 			{
+				_inProcess = true;
 				if (_inputController != null)
 				{
 					_inputController.BlockUserInput(true);
@@ -184,6 +192,43 @@ namespace WaveProject
 			if (_virtualCamera != null)
 			{
 				_virtualCamera.gameObject.SetActive(false);
+			}
+
+			if (_currentInsert != null)
+			{
+				_currentInsert.ChangingFinished -= FinishConnectorRemoving;
+				_currentInsert.ChangingFinished -= FinishConnectorInserting;
+				_currentInsert._removing = false;
+				_currentInsert._buttonMode = true;
+
+				InsertInteractable returningInsert = _currentInsert;
+				if (Application.isPlaying)
+				{
+					_inProcess = true;
+					returningInsert.MoveDown(_moveDuration, () =>
+					{
+						if (returningInsert != null)
+						{
+							returningInsert.SetDefaultValue();
+							returningInsert.Deselect();
+						}
+						_inProcess = false;
+					});
+				}
+				else
+				{
+					if (returningInsert._basePoint != null)
+					{
+						returningInsert.transform.position = returningInsert._basePoint.position;
+					}
+					returningInsert.SetDefaultValue();
+					returningInsert.Deselect();
+					_inProcess = false;
+				}
+			}
+			else
+			{
+				_inProcess = false;
 			}
 
 			if (_inputController != null)
@@ -276,6 +321,7 @@ namespace WaveProject
 
 		private void OnInsertMoved()
 		{
+			_inProcess = false;
 			if (_currentInsert == null)
 			{
 				return;
@@ -301,17 +347,23 @@ namespace WaveProject
 
 			if (_currentInsert != null)
 			{
-				_currentInsert.MoveDown(_moveDuration);
+				InsertInteractable dockedInsert = _currentInsert;
+				dockedInsert._buttonMode = true;
+				_inProcess = Application.isPlaying;
+				dockedInsert.MoveDown(_moveDuration, () =>
+				{
+					if (dockedInsert != null)
+					{
+						dockedInsert.SetDefaultValue();
+						dockedInsert.Deselect();
+					}
+					_inProcess = false;
+				});
 			}
 
 			if (_virtualCamera != null)
 			{
 				_virtualCamera.gameObject.SetActive(false);
-			}
-
-			if (_currentInsert != null)
-			{
-				_currentInsert._buttonMode = true;
 			}
 
 			if (_inputController != null)

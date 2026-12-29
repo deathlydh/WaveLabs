@@ -27,6 +27,11 @@ namespace WaveProject.UserInput
 		private void Start()
 		{
 			LoadData();
+			if (_camera == null)
+			{
+				return;
+			}
+
 			_camera.m_Lens.FieldOfView = _defaultFov;
 			_fovTarget = _defaultFov;
 			StartCoroutine(ChangeFovRoutine());
@@ -58,9 +63,9 @@ namespace WaveProject.UserInput
 
 		private IEnumerator ChangeFovRoutine()
 		{
-			yield return new WaitUntil(() => Utils.IsAlmostEqual(_fovTarget, _defaultFov, 0.01));
+			yield return new WaitUntil(() => !Utils.IsAlmostEqual(_fovTarget, _defaultFov, 0.01));
 
-			while (true)
+			while (_camera != null)
 			{
 				_camera.m_Lens.FieldOfView = Mathf.Lerp(
 					_camera.m_Lens.FieldOfView,
@@ -71,7 +76,7 @@ namespace WaveProject.UserInput
 				{
 					_camera.m_Lens.FieldOfView = _fovTarget;
 					float currentFovTarget = _fovTarget;
-					yield return new WaitUntil(() => Utils.IsAlmostEqual(_fovTarget, currentFovTarget, 0.01));
+					yield return new WaitUntil(() => !Utils.IsAlmostEqual(_fovTarget, currentFovTarget, 0.01));
 				}
 
 				yield return null;

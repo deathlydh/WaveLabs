@@ -29,6 +29,7 @@ namespace WaveProject.Interaction
 				Clicked?.Invoke();
 				Debug.Log("I'm button");
 				_buttonMode = false;
+				return;
 			}
 
 			if (Input.GetMouseButton(0))
@@ -57,18 +58,22 @@ namespace WaveProject.Interaction
 			if (_buttonMode)
 			{
 				color = Color.cyan;
+				color.a = 0.35f;
 			}
 
 			if (color != _currentColor)
 			{
 				_currentColor = color;
-				Outline.OutlineColor = _currentColor;
+				if (Outline != null)
+				{
+					Outline.OutlineColor = _currentColor;
+				}
 			}
 		}
 
 		private bool IsCorrectPlace()
 		{
-			return Mathf.Abs(_correctPoint.localPosition.z - transform.localPosition.z) <= 0.0001f;
+			return _correctPoint != null && Mathf.Abs(_correctPoint.localPosition.z - transform.localPosition.z) <= 0.01f;
 		}
 
 		public void MoveUp(float moveDuration, TweenCallback callback)
@@ -81,9 +86,21 @@ namespace WaveProject.Interaction
 
 		public void MoveDown(float moveDuration)
 		{
+			MoveDown(moveDuration, null);
+		}
+
+		public void MoveDown(float moveDuration, TweenCallback callback)
+		{
 			_moveTween?.Kill();
+			if (_basePoint == null)
+			{
+				callback?.Invoke();
+				return;
+			}
+
 			_moveTween = transform.DOMove(_basePoint.position, moveDuration)
-				.SetEase(Ease.InOutExpo);
+				.SetEase(Ease.InOutExpo)
+				.OnComplete(callback);
 		}
 
 		private void OnDestroy()

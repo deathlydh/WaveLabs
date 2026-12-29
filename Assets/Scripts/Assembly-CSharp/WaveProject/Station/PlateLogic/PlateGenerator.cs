@@ -1,3 +1,4 @@
+using System.Collections;
 using Cinemachine;
 using UnityEngine;
 using WaveProject.Interaction;
@@ -77,6 +78,10 @@ namespace WaveProject.Station.PlateLogic
 
 		private InputController _inputController;
 
+		private Coroutine _waitUiCoroutine;
+
+		private bool _isSelectingPlate;
+
 		public void Init()
 		{
 			_plateUiView.Init(
@@ -116,11 +121,21 @@ namespace WaveProject.Station.PlateLogic
 
 		private void OnDestroy()
 		{
+			CancelPendingShowUi();
 			if (_plateUiView != null)
 			{
 				_plateUiView.LengthChanged -= OnLengthChanged;
 				_plateUiView.ThicknessChanged -= OnThicknessChanged;
 				_plateUiView.ResistanceChanged -= OnResistanceChanged;
+			}
+		}
+
+		private void CancelPendingShowUi()
+		{
+			if (_waitUiCoroutine != null)
+			{
+				StopCoroutine(_waitUiCoroutine);
+				_waitUiCoroutine = null;
 			}
 		}
 
@@ -157,32 +172,65 @@ namespace WaveProject.Station.PlateLogic
 
 		private void SelectMetalPlate()
 		{
+			if (_isSelectingPlate)
+			{
+				return;
+			}
+
+			CancelPendingShowUi();
 			RemovePlate();
+			_isSelectingPlate = true;
 			_inputController.BlockUserInput(true);
 			_virtualCamera.gameObject.SetActive(true);
 			_plateType = PlateType.Metal;
-			_routines.WaitTime(_UI_SHOW_WAIT_TIME, this, () =>
+			if (isActiveAndEnabled)
 			{
-				_plateUiView.gameObject.SetActive(true);
-				_plateUiView.SelectMetalPlate();
-			});
+				_waitUiCoroutine = StartCoroutine(WaitAndShowPlateUi(isMetal: true));
+			}
 		}
 
 		private void SelectDielectricPlate()
 		{
+			if (_isSelectingPlate)
+			{
+				return;
+			}
+
+			CancelPendingShowUi();
 			RemovePlate();
+			_isSelectingPlate = true;
 			_inputController.BlockUserInput(true);
 			_virtualCamera.gameObject.SetActive(true);
 			_plateType = PlateType.Dielectric;
-			_routines.WaitTime(_UI_SHOW_WAIT_TIME, this, () =>
+			if (isActiveAndEnabled)
 			{
-				_plateUiView.gameObject.SetActive(true);
+				_waitUiCoroutine = StartCoroutine(WaitAndShowPlateUi(isMetal: false));
+			}
+		}
+
+		private IEnumerator WaitAndShowPlateUi(bool isMetal)
+		{
+			yield return new WaitForSeconds(_UI_SHOW_WAIT_TIME);
+			_waitUiCoroutine = null;
+			if (!_isSelectingPlate)
+			{
+				yield break;
+			}
+
+			_plateUiView.gameObject.SetActive(true);
+			if (isMetal)
+			{
+				_plateUiView.SelectMetalPlate();
+			}
+			else
+			{
 				_plateUiView.SelectDielectricPlate();
-			});
+			}
 		}
 
 		private void Show()
 		{
+			CancelPendingShowUi();
 			// _length and _thickness are in millimeters (Lab3Calculation.SetPhaseShiftPlate converts mm -> m);
 			// _resistance is relative dielectric permittivity (epsilon) for dielectric plates.
 			_calculator.SetPhaseShiftPlate(_plateType, _length, _thickness, _resistance);
@@ -196,11 +244,14 @@ namespace WaveProject.Station.PlateLogic
 		{
 			_currentPlate.Init();
 			_inputController.ExternSubscribe(_currentPlate.MovementInteractable);
+			_currentPlate.MovementInteractable.ChangingFinished -= FinishPlateInserting;
 			_currentPlate.MovementInteractable.ChangingFinished += FinishPlateInserting;
 		}
 
 		private void Back()
 		{
+			CancelPendingShowUi();
+			_isSelectingPlate = false;
 			_plateUiView.gameObject.SetActive(false);
 			_virtualCamera.gameObject.SetActive(false);
 			_inputController.BlockUserInput(false);
@@ -209,6 +260,7 @@ namespace WaveProject.Station.PlateLogic
 		private void FinishPlateInserting()
 		{
 			Debug.Log("Plate moved");
+			_isSelectingPlate = false;
 			if (_currentPlate != null)
 			{
 				_currentPlate.MovementInteractable.ChangingFinished -= FinishPlateInserting;

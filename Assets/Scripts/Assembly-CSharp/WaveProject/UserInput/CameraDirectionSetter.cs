@@ -2,6 +2,7 @@ using System;
 using Cinemachine;
 using UnityEngine;
 using WaveProject.Configs;
+using WaveProject.Services;
 
 namespace WaveProject.UserInput
 {
@@ -16,12 +17,15 @@ namespace WaveProject.UserInput
 
 		private CinemachinePOV _povCamera;
 
+		private InputController _inputController;
+
 		public event Action ChangingFinished;
 
 		private void Start()
 		{
 			LoadData();
 			EnsureInitialized();
+			ServiceManager.TryGetService(out _inputController);
 		}
 
 		private void EnsureInitialized()
@@ -48,6 +52,14 @@ namespace WaveProject.UserInput
 		public void CustomUpdate(Vector2 delta)
 		{
 			if (!Input.GetMouseButton(1))
+				return;
+
+			if (_inputController == null)
+			{
+				ServiceManager.TryGetService(out _inputController);
+			}
+
+			if (_inputController != null && (_inputController.IsUserInputBlocked || _inputController.IsPointerOverUI))
 				return;
 
 			EnsureInitialized();

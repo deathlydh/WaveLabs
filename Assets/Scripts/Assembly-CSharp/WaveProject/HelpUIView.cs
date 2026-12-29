@@ -47,17 +47,21 @@ namespace WaveProject
 		{
 			_helpButton.onClick.RemoveListener(ToggleShowMenu);
 			_helpHideMenu.onClick.RemoveListener(exitButton);
+			_inputController?.SetOverlayInputBlocked(this, false);
 		}
 
 		private void OnDestroy()
 		{
 			_animationSequence?.Kill();
+			_animationSequence = null;
+			_inProcess = false;
+			_inputController?.SetOverlayInputBlocked(this, false);
 		}
 
 		private IEnumerator Start()
 		{
 			ServiceManager.TryGetService(out _inputController);
-			_xHidedPosition = _menu.transform.localPosition.x;
+			_xHidedPosition = _menu.anchoredPosition.x;
 			_helpHideMenu.gameObject.SetActive(_opened);
 			yield return null;
 		}
@@ -77,9 +81,16 @@ namespace WaveProject
 				return;
 			}
 
+			if (_inputController == null)
+			{
+				ServiceManager.TryGetService(out _inputController);
+			}
+
 			_inProcess = true;
 			_opened = !_opened;
-			_helpHideMenu.gameObject.SetActive(_opened);
+			_inputController?.SetOverlayInputBlocked(this, _opened);
+			bool keepBackdrop = _opened || (_inputController != null && _inputController.HasBlockingOverlays);
+			_helpHideMenu.gameObject.SetActive(keepBackdrop);
 			_animationSequence?.Kill();
 			_animationSequence = DOTween.Sequence();
 			_animationSequence.Insert(0f, _menu.DOAnchorPosX(_opened ? _xOpenedPosition : _xHidedPosition, _animationDuration).SetEase(_animationEase));

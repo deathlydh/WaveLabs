@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using WaveProject.Interaction;
 using WaveProject.Services;
 
@@ -8,6 +10,8 @@ namespace WaveProject.UserInput
 	public class InputController : MonoBehaviour, IService
 	{
 		private readonly List<IInputSubscriber> _infiniteSubscribers = new List<IInputSubscriber>();
+
+		private readonly HashSet<object> _blockingOverlays = new HashSet<object>();
 
 		private CameraDirectionSetter _cameraDirectionSetter;
 
@@ -19,22 +23,44 @@ namespace WaveProject.UserInput
 
 		private Camera _camera;
 
+		private bool _explicitUserInputBlocked;
+
 		private const float _RAYCAST_DISTANCE = 1000f;
 
 		private static Vector2 CurrentMousePosition => Input.mousePosition;
 
 		private static Vector2 Delta => new Vector2(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y"));
 
-		public bool IsUserInputBlocked { get; private set; }
+		public bool IsUserInputBlocked => _explicitUserInputBlocked || _blockingOverlays.Count > 0;
+
+		public bool HasBlockingOverlays => _blockingOverlays.Count > 0;
 
 		public bool IsMovementBlocked { get; private set; }
+
+		public bool IsPointerOverUI => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+
+		public static bool IsTypingInInputField
+		{
+			get
+			{
+				if (EventSystem.current == null || EventSystem.current.currentSelectedGameObject == null)
+				{
+					return false;
+				}
+
+				return EventSystem.current.currentSelectedGameObject.GetComponent<TMP_InputField>() != null;
+			}
+		}
 
 		private void Update()
 		{
 			CustomUpdate();
 
 			if (IsUserInputBlocked)
+			{
+				ClearOutline();
 				return;
+			}
 
 			FindOutliner();
 			TrySubscribe();
@@ -75,10 +101,34 @@ namespace WaveProject.UserInput
 
 		public void BlockUserInput(bool value)
 		{
-			IsUserInputBlocked = value;
+			_explicitUserInputBlocked = value;
 			Debug.Log("User Input mode changed");
 			ReturnToCameraHandler();
 			ClearOutline();
+		}
+
+		public void SetOverlayInputBlocked(object owner, bool blocked)
+		{
+			if (owner == null)
+			{
+				return;
+			}
+
+			bool wasBlocked = IsUserInputBlocked;
+			if (blocked)
+			{
+				_blockingOverlays.Add(owner);
+			}
+			else
+			{
+				_blockingOverlays.Remove(owner);
+			}
+
+			if (!wasBlocked && IsUserInputBlocked)
+			{
+				ReturnToCameraHandler();
+				ClearOutline();
+			}
 		}
 
 		public void BlockMovement(bool value)
@@ -88,9 +138,9 @@ namespace WaveProject.UserInput
 
 		private void CustomUpdate()
 		{
-			_currentSubscriber.CustomUpdate(Delta);
+			_currentSubscriber?.CustomUpdate(Delta);
 
-			if (IsMovementBlocked)
+			if (IsMovementBlocked || IsUserInputBlocked || IsPointerOverUI || IsTypingInInputField)
 				return;
 
 			_infiniteSubscribers.ForEach(s => s.CustomUpdate(Delta));
@@ -100,6 +150,12 @@ namespace WaveProject.UserInput
 		{
 			if (!(_currentSubscriber is CameraDirectionSetter))
 				return;
+
+			if (_camera == null || IsPointerOverUI)
+			{
+				ClearOutline();
+				return;
+			}
 
 			Ray ray = _camera.ScreenPointToRay(CurrentMousePosition);
 			if (Physics.Raycast(ray, out RaycastHit hit, _RAYCAST_DISTANCE, IInputSubscriber.LayerMask))
@@ -125,6 +181,11 @@ namespace WaveProject.UserInput
 
 		private void SetOutline(ISelectable selectable)
 		{
+			if (ReferenceEquals(_currentPotentialSubscriber, selectable))
+			{
+				return;
+			}
+
 			_currentPotentialSubscriber?.Deselect();
 			_currentPotentialSubscriber = selectable;
 			_currentPotentialSubscriber.Select();
@@ -132,6 +193,11 @@ namespace WaveProject.UserInput
 
 		private void TrySubscribe()
 		{
+			if (IsPointerOverUI)
+			{
+				return;
+			}
+
 			if (Input.GetMouseButtonDown(0) && _currentPotentialSubscriber is IInputSubscriber subscriber)
 			{
 				Subscribe(subscriber);
@@ -140,16 +206,35 @@ namespace WaveProject.UserInput
 
 		private void Subscribe(IInputSubscriber subscriber)
 		{
-			_currentSubscriber?.Disable();
+			if (_currentSubscriber != null)
+			{
+				_currentSubscriber.ChangingFinished -= ReturnToCameraHandler;
+				_currentSubscriber.Disable();
+			}
+
 			_currentSubscriber = subscriber;
-			_currentSubscriber.Enable();
-			_currentSubscriber.ChangingFinished += ReturnToCameraHandler;
+			if (_currentSubscriber != null)
+			{
+				_currentSubscriber.Enable();
+				_currentSubscriber.ChangingFinished += ReturnToCameraHandler;
+			}
 		}
 
 		private void ReturnToCameraHandler()
 		{
-			_currentSubscriber.ChangingFinished -= ReturnToCameraHandler;
-			Subscribe(_cameraDirectionSetter);
+			if (_currentSubscriber != null)
+			{
+				_currentSubscriber.ChangingFinished -= ReturnToCameraHandler;
+			}
+
+			if (_cameraDirectionSetter != null)
+			{
+				Subscribe(_cameraDirectionSetter);
+			}
+			else
+			{
+				_currentSubscriber = null;
+			}
 		}
 	}
 }

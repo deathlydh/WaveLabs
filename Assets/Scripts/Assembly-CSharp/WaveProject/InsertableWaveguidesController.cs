@@ -58,12 +58,24 @@ namespace WaveProject
 
 		private Vector3 currentPosition;
 
+		private Quaternion _initialBodyRotation;
+
+		private bool _hasInitialBodyRotation;
+
+		private bool _inProcess;
+
 #pragma warning disable CS0169
 		private bool inserted;
 #pragma warning restore CS0169
 
 		public void Init()
 		{
+			if (_movingBody != null)
+			{
+				_initialBodyRotation = _movingBody.transform.rotation;
+				_hasInitialBodyRotation = true;
+			}
+
 			if (_insertUiView != null)
 			{
 				_insertUiView.Init(InsertIntoLong, InsertIntoCross, Back);
@@ -79,6 +91,7 @@ namespace WaveProject
 				_selectWaveguidesButton.Init();
 				if (_selectWaveguidesButton.Clicked != null)
 				{
+					_selectWaveguidesButton.Clicked.RemoveListener(SelectInsert);
 					_selectWaveguidesButton.Clicked.AddListener(SelectInsert);
 				}
 			}
@@ -94,11 +107,34 @@ namespace WaveProject
 			}
 		}
 
+		private void OnDisable()
+		{
+			_inProcess = false;
+		}
+
 		private void RemoveInsert()
 		{
-			StartCoroutine(RotateInsert(-90f));
+			if (_inProcess)
+			{
+				return;
+			}
+
+			_inProcess = true;
+			_inputController?.BlockUserInput(true);
+
+			Vector3 liveStart = _movingBody != null ? _movingBody.transform.position : currentPosition;
+			if (_movingBody != null)
+			{
+				_movingBody.transform.SetParent(gameObject.transform, worldPositionStays: true);
+			}
+
+			Quaternion targetRotation = _hasInitialBodyRotation
+				? _initialBodyRotation
+				: (_movingBody != null ? Quaternion.Euler(Vector3.left * -90f) * _movingBody.transform.rotation : Quaternion.identity);
+
+			StartCoroutine(RotateInsertTo(targetRotation));
 			StartCoroutine(CurvedMovementAnimation(
-				currentPosition,
+				liveStart,
 				_midpointB.position,
 				_midpointA.position,
 				_insertPosition.position,
@@ -109,18 +145,43 @@ namespace WaveProject
 
 		private void SelectInsert()
 		{
+			if (_inProcess)
+			{
+				return;
+			}
+
 			if (_insertUiView != null)
 			{
 				_insertUiView.gameObject.SetActive(true);
 			}
+
+			_inputController?.BlockUserInput(true);
 		}
 
 		private void InsertIntoLong()
 		{
+			if (_inProcess)
+			{
+				return;
+			}
+
+			_inProcess = true;
+			_inputController?.BlockUserInput(true);
+
 			Vector3 targetPosition = _carriageStation._longCarriage.transform.position;
 			currentPosition = new Vector3(targetPosition.x, targetPosition.y + 0.67f, targetPosition.z + 0.3f);
 
-			StartCoroutine(RotateInsert(90f));
+			if (_movingBody != null)
+			{
+				_movingBody.transform.SetParent(gameObject.transform, worldPositionStays: true);
+			}
+
+			Quaternion baseRot = _hasInitialBodyRotation
+				? _initialBodyRotation
+				: (_movingBody != null ? _movingBody.transform.rotation : Quaternion.identity);
+			Quaternion targetRotation = Quaternion.Euler(Vector3.left * 90f) * baseRot;
+
+			StartCoroutine(RotateInsertTo(targetRotation));
 			StartCoroutine(CurvedMovementAnimation(
 				_insertPosition.position,
 				_midpointA.position,
@@ -133,10 +194,28 @@ namespace WaveProject
 
 		private void InsertIntoCross()
 		{
+			if (_inProcess)
+			{
+				return;
+			}
+
+			_inProcess = true;
+			_inputController?.BlockUserInput(true);
+
 			Vector3 targetPosition = _carriageStation._crossCarriage.transform.position;
 			currentPosition = new Vector3(targetPosition.x, targetPosition.y + 0.67f, targetPosition.z - 0.94f);
 
-			StartCoroutine(RotateInsert(90f));
+			if (_movingBody != null)
+			{
+				_movingBody.transform.SetParent(gameObject.transform, worldPositionStays: true);
+			}
+
+			Quaternion baseRot = _hasInitialBodyRotation
+				? _initialBodyRotation
+				: (_movingBody != null ? _movingBody.transform.rotation : Quaternion.identity);
+			Quaternion targetRotation = Quaternion.Euler(Vector3.left * 90f) * baseRot;
+
+			StartCoroutine(RotateInsertTo(targetRotation));
 			StartCoroutine(CurvedMovementAnimation(
 				_insertPosition.position,
 				_midpointA.position,
@@ -268,11 +347,14 @@ namespace WaveProject
 			}
 			else if (_selectWaveguidesButton != null && _selectWaveguidesButton.Clicked != null)
 			{
+				_selectWaveguidesButton.Clicked.RemoveListener(SelectInsert);
 				_selectWaveguidesButton.Clicked.AddListener(SelectInsert);
 			}
+
+			_inProcess = false;
 		}
 
-		private IEnumerator RotateInsert(float angle)
+		private IEnumerator RotateInsertTo(Quaternion targetRotation)
 		{
 			if (_movingBody == null)
 			{
@@ -280,18 +362,32 @@ namespace WaveProject
 			}
 
 			Quaternion startRotation = _movingBody.transform.rotation;
-			float elapsedTime = 0f;
-			float progress = 0f;
+			float delay = _moveDuration * 0.15f;
+			float rotDuration = Mathf.Max(0f, Mathf.Min(_rotateDuration, _moveDuration - delay));
 
-			yield return new WaitForSeconds(_moveDuration * 0.2f);
-
-			while (progress <= 1f)
+			if (delay > 0f)
 			{
-				_movingBody.transform.rotation = Quaternion.Euler(Vector3.left * angle * progress) * startRotation;
-				elapsedTime += Time.unscaledDeltaTime;
-				progress = _rotateDuration > 0f ? elapsedTime / _rotateDuration : 2f;
-				yield return null;
+				float waited = 0f;
+				while (waited < delay)
+				{
+					waited += Time.unscaledDeltaTime;
+					yield return null;
+				}
 			}
+
+			if (rotDuration > 0f)
+			{
+				float elapsedTime = 0f;
+				while (elapsedTime < rotDuration)
+				{
+					float t = Mathf.Clamp01(elapsedTime / rotDuration);
+					_movingBody.transform.rotation = Quaternion.Slerp(startRotation, targetRotation, t);
+					elapsedTime += Time.unscaledDeltaTime;
+					yield return null;
+				}
+			}
+
+			_movingBody.transform.rotation = targetRotation;
 		}
 	}
 }

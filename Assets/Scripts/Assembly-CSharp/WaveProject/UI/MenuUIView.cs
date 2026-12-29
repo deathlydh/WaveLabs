@@ -91,17 +91,21 @@ namespace WaveProject.UI
 			_fullscreenModeDropdown.onValueChanged.RemoveListener(SetFullscreenMode);
 			_backToMenuButton.onClick.RemoveListener(BackToMenu);
 			_exitButton.onClick.RemoveListener(Application.Quit);
+			_inputController?.SetOverlayInputBlocked(this, false);
 		}
 
 		private void OnDestroy()
 		{
 			_animationSequence?.Kill();
+			_animationSequence = null;
+			_inProcess = false;
+			_inputController?.SetOverlayInputBlocked(this, false);
 		}
 
 		private IEnumerator Start()
 		{
 			ServiceManager.TryGetService(out _inputController);
-			_xHidedPosition = _menu.transform.localPosition.x;
+			_xHidedPosition = _menu.anchoredPosition.x;
 			if (_buttonsHolder.childCount > 0)
 			{
 				_xHidedButtonsPosition = ((RectTransform)_buttonsHolder.transform.GetChild(0)).anchoredPosition.x;
@@ -139,7 +143,8 @@ namespace WaveProject.UI
 				_qualityDropdown.options.Add(new TMP_Dropdown.OptionData(qualityName));
 			}
 
-			_qualityDropdown.value = QualitySettings.GetQualityLevel();
+			_qualityDropdown.SetValueWithoutNotify(QualitySettings.GetQualityLevel());
+			_qualityDropdown.RefreshShownValue();
 		}
 
 		private void LoadResolution()
@@ -150,8 +155,10 @@ namespace WaveProject.UI
 				_resolutionDropdown.options.Add(new TMP_Dropdown.OptionData(resolution.ToString()));
 			}
 
-			_resolutionDropdown.value = Screen.resolutions.ToList().FindIndex(
+			int idx = Screen.resolutions.ToList().FindIndex(
 				resolution => resolution.width == Screen.width && resolution.height == Screen.height);
+			_resolutionDropdown.SetValueWithoutNotify(idx >= 0 ? idx : 0);
+			_resolutionDropdown.RefreshShownValue();
 		}
 
 		private void LoadFullscreenMode()
@@ -161,7 +168,8 @@ namespace WaveProject.UI
 				new TMP_Dropdown.OptionData("Fullscreen"),
 				new TMP_Dropdown.OptionData("Windowed")
 			};
-			_fullscreenModeDropdown.value = Screen.fullScreenMode == FullScreenMode.FullScreenWindow ? 0 : 1;
+			_fullscreenModeDropdown.SetValueWithoutNotify(Screen.fullScreenMode == FullScreenMode.FullScreenWindow ? 0 : 1);
+			_fullscreenModeDropdown.RefreshShownValue();
 		}
 
 		private void exitButton()
@@ -179,9 +187,16 @@ namespace WaveProject.UI
 				return;
 			}
 
+			if (_inputController == null)
+			{
+				ServiceManager.TryGetService(out _inputController);
+			}
+
 			_inProcess = true;
 			_opened = !_opened;
-			_settingsHideMenu.gameObject.SetActive(_opened);
+			_inputController?.SetOverlayInputBlocked(this, _opened);
+			bool keepBackdrop = _opened || (_inputController != null && _inputController.HasBlockingOverlays);
+			_settingsHideMenu.gameObject.SetActive(keepBackdrop);
 			_animationSequence?.Kill();
 			_animationSequence = DOTween.Sequence();
 

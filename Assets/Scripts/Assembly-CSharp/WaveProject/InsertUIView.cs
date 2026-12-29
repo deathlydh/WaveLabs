@@ -50,6 +50,7 @@ namespace WaveProject
 			if (_insertTypeDropdown != null)
 			{
 				_insertTypeDropdown.onValueChanged.AddListener(SetInsertType);
+				SetInsertType(_insertTypeDropdown.value);
 			}
 		}
 

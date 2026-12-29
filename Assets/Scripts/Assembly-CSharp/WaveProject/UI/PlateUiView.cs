@@ -50,6 +50,8 @@ namespace WaveProject.UI
 
 		private bool _resistanceConfigured;
 
+		private Coroutine _waitConfiguredCoroutine;
+
 		public event Action<float> LengthChanged;
 
 		public event Action<float> ThicknessChanged;
@@ -68,39 +70,62 @@ namespace WaveProject.UI
 		{
 			_lengthSlider.minValue = lengthMinValue;
 			_lengthSlider.maxValue = lengthMaxValue;
-			_lengthSlider.value = 0f;
+			_lengthSlider.SetValueWithoutNotify(lengthMinValue);
 
 			_thicknessSlider.minValue = thicknessMinValue;
 			_thicknessSlider.maxValue = thicknessMaxValue;
-			_thicknessSlider.value = 0f;
+			_thicknessSlider.SetValueWithoutNotify(thicknessMinValue);
 
 			_resistanceSlider.minValue = resistanceMinValue;
 			_resistanceSlider.maxValue = resistanceMaxValue;
-			_resistanceSlider.value = 0f;
+			_resistanceSlider.SetValueWithoutNotify(resistanceMinValue);
 
-			_lengthSlider.onValueChanged.AddListener(ChangeLength);
-			_thicknessSlider.onValueChanged.AddListener(ChangeThickness);
-			_resistanceSlider.onValueChanged.AddListener(ChangeResistance);
+			_lengthSlider.onValueChanged.AddListener(v => ChangeLength(v, updateInputField: true));
+			_thicknessSlider.onValueChanged.AddListener(v => ChangeThickness(v, updateInputField: true));
+			_resistanceSlider.onValueChanged.AddListener(v => ChangeResistance(v, updateInputField: true));
 
 			_lengthText.onValueChanged.AddListener(value =>
 			{
 				if (TryParseInput(value, out float parsed))
 				{
-					ChangeLength(parsed);
+					ChangeLength(parsed, updateInputField: false);
 				}
 			});
+			_lengthText.onEndEdit.AddListener(value =>
+			{
+				if (TryParseInput(value, out float parsed))
+				{
+					ChangeLength(parsed, updateInputField: true);
+				}
+			});
+
 			_thicknessText.onValueChanged.AddListener(value =>
 			{
 				if (TryParseInput(value, out float parsed))
 				{
-					ChangeThickness(parsed);
+					ChangeThickness(parsed, updateInputField: false);
 				}
 			});
+			_thicknessText.onEndEdit.AddListener(value =>
+			{
+				if (TryParseInput(value, out float parsed))
+				{
+					ChangeThickness(parsed, updateInputField: true);
+				}
+			});
+
 			_resistanceText.onValueChanged.AddListener(value =>
 			{
 				if (TryParseInput(value, out float parsed))
 				{
-					ChangeResistance(parsed);
+					ChangeResistance(parsed, updateInputField: false);
+				}
+			});
+			_resistanceText.onEndEdit.AddListener(value =>
+			{
+				if (TryParseInput(value, out float parsed))
+				{
+					ChangeResistance(parsed, updateInputField: true);
 				}
 			});
 
@@ -109,33 +134,45 @@ namespace WaveProject.UI
 			_createButton.interactable = false;
 		}
 
-		private void ChangeLength(float value)
+		private void ChangeLength(float value, bool updateInputField)
 		{
 			value = Mathf.Clamp(value, _lengthSlider.minValue, _lengthSlider.maxValue);
-			_lengthSlider.value = value;
+			_lengthSlider.SetValueWithoutNotify(value);
 			_lengthConfigured = true;
-			LengthChanged?.Invoke(ChangeParameter(_lengthText, value));
+			if (updateInputField)
+			{
+				ChangeParameter(_lengthText, value);
+			}
+			LengthChanged?.Invoke(value);
 		}
 
-		private void ChangeThickness(float time)
+		private void ChangeThickness(float value, bool updateInputField)
 		{
-			time = Mathf.Clamp(time, _thicknessSlider.minValue, _thicknessSlider.maxValue);
-			_thicknessSlider.value = time;
+			value = Mathf.Clamp(value, _thicknessSlider.minValue, _thicknessSlider.maxValue);
+			_thicknessSlider.SetValueWithoutNotify(value);
 			_thicknessConfigured = true;
-			ThicknessChanged?.Invoke(ChangeParameter(_thicknessText, time));
+			if (updateInputField)
+			{
+				ChangeParameter(_thicknessText, value);
+			}
+			ThicknessChanged?.Invoke(value);
 		}
 
-		private void ChangeResistance(float time)
+		private void ChangeResistance(float value, bool updateInputField)
 		{
-			time = Mathf.Clamp(time, _resistanceSlider.minValue, _resistanceSlider.maxValue);
-			_resistanceSlider.value = time;
+			value = Mathf.Clamp(value, _resistanceSlider.minValue, _resistanceSlider.maxValue);
+			_resistanceSlider.SetValueWithoutNotify(value);
 			_resistanceConfigured = true;
-			ResistanceChanged?.Invoke(ChangeParameter(_resistanceText, time));
+			if (updateInputField)
+			{
+				ChangeParameter(_resistanceText, value);
+			}
+			ResistanceChanged?.Invoke(value);
 		}
 
 		private static float ChangeParameter(TMP_InputField text, float value)
 		{
-			text.text = value.ToString("F");
+			text.SetTextWithoutNotify(value.ToString("F"));
 			return value;
 		}
 
@@ -163,7 +200,7 @@ namespace WaveProject.UI
 			_resistance.gameObject.SetActive(false);
 			_createButton.interactable = false;
 			_titleText.text = "Размеры металлической пластинки";
-			StartCoroutine(WaitAllConfigured(true));
+			RestartWaitConfigured(true);
 		}
 
 		public void SelectDielectricPlate()
@@ -171,7 +208,21 @@ namespace WaveProject.UI
 			_resistance.gameObject.SetActive(true);
 			_createButton.interactable = false;
 			_titleText.text = "Параметры диэлектрической пластинки";
-			StartCoroutine(WaitAllConfigured(false));
+			RestartWaitConfigured(false);
+		}
+
+		private void RestartWaitConfigured(bool isMetal)
+		{
+			if (_waitConfiguredCoroutine != null)
+			{
+				StopCoroutine(_waitConfiguredCoroutine);
+				_waitConfiguredCoroutine = null;
+			}
+
+			if (isActiveAndEnabled)
+			{
+				_waitConfiguredCoroutine = StartCoroutine(WaitAllConfigured(isMetal));
+			}
 		}
 
 		private IEnumerator WaitAllConfigured(bool isMetal)
@@ -186,6 +237,7 @@ namespace WaveProject.UI
 			}
 
 			_createButton.interactable = true;
+			_waitConfiguredCoroutine = null;
 		}
 	}
 }

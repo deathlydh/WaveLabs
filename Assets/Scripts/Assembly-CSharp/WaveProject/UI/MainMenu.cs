@@ -73,7 +73,8 @@ namespace WaveProject.UI
 				_qualityDropdown.options.Add(new TMP_Dropdown.OptionData(qualityName));
 			}
 
-			_qualityDropdown.value = QualitySettings.GetQualityLevel();
+			_qualityDropdown.SetValueWithoutNotify(QualitySettings.GetQualityLevel());
+			_qualityDropdown.RefreshShownValue();
 		}
 
 		private void LoadResolution()
@@ -84,8 +85,10 @@ namespace WaveProject.UI
 				_resolutionDropdown.options.Add(new TMP_Dropdown.OptionData(resolution.ToString()));
 			}
 
-			_resolutionDropdown.value = Screen.resolutions.ToList().FindIndex(
+			int idx = Screen.resolutions.ToList().FindIndex(
 				resolution => resolution.width == Screen.width && resolution.height == Screen.height);
+			_resolutionDropdown.SetValueWithoutNotify(idx >= 0 ? idx : 0);
+			_resolutionDropdown.RefreshShownValue();
 		}
 
 		private void LoadFullscreenMode()
@@ -95,7 +98,8 @@ namespace WaveProject.UI
 				new TMP_Dropdown.OptionData("Fullscreen"),
 				new TMP_Dropdown.OptionData("Windowed")
 			};
-			_fullscreenModeDropdown.value = Screen.fullScreenMode == FullScreenMode.FullScreenWindow ? 0 : 1;
+			_fullscreenModeDropdown.SetValueWithoutNotify(Screen.fullScreenMode == FullScreenMode.FullScreenWindow ? 0 : 1);
+			_fullscreenModeDropdown.RefreshShownValue();
 		}
 
 		private void SetQualityLevel(int value)

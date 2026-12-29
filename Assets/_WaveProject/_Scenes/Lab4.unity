@@ -1506,7 +1506,7 @@ GameObject:
   - component: {fileID: 1321}
   - component: {fileID: 1714}
   - component: {fileID: 1713}
-  m_Layer: 6
+  m_Layer: 0
   m_Name: PowerHandler
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -1866,7 +1866,7 @@ GameObject:
   - component: {fileID: 998}
   - component: {fileID: 785}
   - component: {fileID: 1331}
-  m_Layer: 6
+  m_Layer: 0
   m_Name: lamp_zero
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -2796,7 +2796,7 @@ GameObject:
   - component: {fileID: 592}
   - component: {fileID: 1037}
   - component: {fileID: 825}
-  m_Layer: 6
+  m_Layer: 0
   m_Name: lamp_power
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -4242,7 +4242,7 @@ GameObject:
   - component: {fileID: 626}
   - component: {fileID: 1059}
   - component: {fileID: 866}
-  m_Layer: 6
+  m_Layer: 0
   m_Name: lamp_power
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -13421,8 +13421,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.48, y: 0.36, z: 1.08}
-  m_Center: {x: 0, y: 0.0032, z: -0.34}
+  m_Size: {x: 0.46, y: 0.36, z: 0.84}
+  m_Center: {x: 0, y: 0, z: -0.44}
 --- !u!65 &1234
 BoxCollider:
   m_ObjectHideFlags: 0
@@ -14050,7 +14050,7 @@ SphereCollider:
   m_LayerOverridePriority: 0
   m_IsTrigger: 0
   m_ProvidesContacts: 0
-  m_Enabled: 1
+  m_Enabled: 0
   serializedVersion: 3
   m_Radius: 0.4000001
   m_Center: {x: 0.0000019073486, y: 2.4487778e-15, z: 0.1723022}
