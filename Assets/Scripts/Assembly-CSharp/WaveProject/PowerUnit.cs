@@ -224,14 +224,6 @@ namespace WaveProject
 
 		public void OpenChangeWiresMenu()
 		{
-			if (_changeWireUiView != null)
-			{
-				_changeWireUiView.gameObject.SetActive(true);
-			}
-		}
-
-		private void ChangeWires()
-		{
 			if (_inProcess)
 			{
 				return;
@@ -239,8 +231,31 @@ namespace WaveProject
 
 			if (_changeWireUiView != null)
 			{
+				_changeWireUiView.gameObject.SetActive(true);
+			}
+
+			_inputController?.BlockUserInput(true);
+		}
+
+		private void ChangeWires()
+		{
+			if (_inProcess)
+			{
+				if (_changeWireUiView != null)
+				{
+					_changeWireUiView.gameObject.SetActive(false);
+				}
+
+				_inputController?.BlockUserInput(false);
+				return;
+			}
+
+			if (_changeWireUiView != null)
+			{
 				_changeWireUiView.gameObject.SetActive(false);
 			}
+
+			_inputController?.BlockUserInput(false);
 
 			_inProcess = true;
 
@@ -283,6 +298,8 @@ namespace WaveProject
 		private void OnDestroy()
 		{
 			_animationSequence?.Kill();
+			_animationSequence = null;
+			_inProcess = false;
 		}
 	}
 }

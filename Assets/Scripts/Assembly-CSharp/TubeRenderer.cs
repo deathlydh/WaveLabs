@@ -95,11 +95,32 @@ public class TubeRenderer : MonoBehaviour
 		GenerateMesh();
 	}
 
+	private void OnDestroy()
+	{
+		if (_mesh != null)
+		{
+			if (Application.isPlaying)
+			{
+				Destroy(_mesh);
+			}
+			else
+			{
+				DestroyImmediate(_mesh);
+			}
+
+			_mesh = null;
+		}
+	}
+
 	private void GenerateMesh()
 	{
-		if (_mesh == null || _positions == null || _positions.Length <= 1)
+		if (_mesh == null)
 		{
 			_mesh = new Mesh();
+		}
+
+		if (_positions == null || _positions.Length <= 1)
+		{
 			return;
 		}
 

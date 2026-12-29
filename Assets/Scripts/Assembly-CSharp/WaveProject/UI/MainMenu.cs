@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using TMPro;
 using UnityEngine;
@@ -8,6 +7,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using WaveProject.Services;
 using WaveProject.UserInput;
+using WaveProject.Utility;
 
 namespace WaveProject.UI
 {
@@ -37,7 +37,7 @@ namespace WaveProject.UI
 
 		private void Awake()
 		{
-			_manualPath = Path.Combine(Application.streamingAssetsPath, "manual.pdf");
+			_manualPath = Utils.ResolveManualUrl();
 		}
 
 		private void OnEnable()
@@ -135,11 +135,7 @@ namespace WaveProject.UI
 
 		private void OpenManual()
 		{
-			if (string.IsNullOrEmpty(_manualPath))
-			{
-				_manualPath = Path.Combine(Application.streamingAssetsPath, "manual.pdf");
-			}
-
+			_manualPath = Utils.ResolveManualUrl();
 			Application.OpenURL(_manualPath);
 		}
 

@@ -11,6 +11,8 @@ namespace WaveProject.Station.PlateLogic
 		private Vector3 _defaultPosition;
 #pragma warning restore CS0414
 
+		private Tween _moveTween;
+
 		[field: SerializeField]
 		public PlateMovementInteractable MovementInteractable { get; private set; }
 
@@ -34,14 +36,23 @@ namespace WaveProject.Station.PlateLogic
 
 		public void Hide()
 		{
+			_moveTween?.Kill();
+			_moveTween = null;
 			gameObject.SetActive(false);
 		}
 
 		public void MoveToAntenna(float moveDuration, TweenCallback callback)
 		{
-			transform.DOMoveZ(MovementInteractable.StartPoint.position.z, moveDuration)
+			_moveTween?.Kill();
+			_moveTween = transform.DOMoveZ(MovementInteractable.StartPoint.position.z, moveDuration)
 				.SetEase(Ease.InOutExpo)
 				.OnComplete(callback);
+		}
+
+		private void OnDestroy()
+		{
+			_moveTween?.Kill();
+			_moveTween = null;
 		}
 	}
 }

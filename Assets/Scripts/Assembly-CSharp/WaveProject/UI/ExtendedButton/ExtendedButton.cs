@@ -73,24 +73,30 @@ namespace WaveProject.UI.ExtendedButton
 					break;
 			}
 
-			if (_data.Image != null)
-			{
-				_data.Image.DOKill();
-			}
-
-			if (_data.TextElement != null)
-			{
-				_data.TextElement.DOKill();
-			}
+			KillTweens();
 
 			if ((_data.Edits & ExtendedButtonData.ExtendedButtonEdits.ImageColor) != 0 && _data.Image != null)
 			{
-				_data.Image.DOColor(imageColor, _data.ImageColors.fadeDuration);
+				if (instant || _data.ImageColors.fadeDuration <= 0f)
+				{
+					_data.Image.color = imageColor;
+				}
+				else
+				{
+					_data.Image.DOColor(imageColor, _data.ImageColors.fadeDuration);
+				}
 			}
 
 			if ((_data.Edits & ExtendedButtonData.ExtendedButtonEdits.ImageSize) != 0 && _data.Image != null)
 			{
-				_data.Image.transform.DOScale(imageSize, _data.ImageSizes.FadeDuration);
+				if (instant || _data.ImageSizes.FadeDuration <= 0f)
+				{
+					_data.Image.transform.localScale = new Vector3(imageSize.x, imageSize.y, 1f);
+				}
+				else
+				{
+					_data.Image.transform.DOScale(imageSize, _data.ImageSizes.FadeDuration);
+				}
 			}
 
 			if ((_data.Edits & ExtendedButtonData.ExtendedButtonEdits.ImageSprite) != 0 && _data.Image != null)
@@ -100,12 +106,58 @@ namespace WaveProject.UI.ExtendedButton
 
 			if ((_data.Edits & ExtendedButtonData.ExtendedButtonEdits.TextColor) != 0 && _data.TextElement != null)
 			{
-				_data.TextElement.DOColor(textColor, _data.TextElementColors.fadeDuration);
+				if (instant || _data.TextElementColors.fadeDuration <= 0f)
+				{
+					_data.TextElement.color = textColor;
+				}
+				else
+				{
+					_data.TextElement.DOColor(textColor, _data.TextElementColors.fadeDuration);
+				}
 			}
 
 			if ((_data.Edits & ExtendedButtonData.ExtendedButtonEdits.TextSize) != 0 && _data.TextElement != null)
 			{
-				_data.TextElement.transform.DOScale(textSize, _data.TextElementSizes.FadeDuration);
+				if (instant || _data.TextElementSizes.FadeDuration <= 0f)
+				{
+					_data.TextElement.transform.localScale = new Vector3(textSize.x, textSize.y, 1f);
+				}
+				else
+				{
+					_data.TextElement.transform.DOScale(textSize, _data.TextElementSizes.FadeDuration);
+				}
+			}
+		}
+
+		protected override void OnDisable()
+		{
+			KillTweens();
+			base.OnDisable();
+		}
+
+		protected override void OnDestroy()
+		{
+			KillTweens();
+			base.OnDestroy();
+		}
+
+		private void KillTweens()
+		{
+			if (_data == null)
+			{
+				return;
+			}
+
+			if (_data.Image != null)
+			{
+				_data.Image.DOKill();
+				_data.Image.transform.DOKill();
+			}
+
+			if (_data.TextElement != null)
+			{
+				_data.TextElement.DOKill();
+				_data.TextElement.transform.DOKill();
 			}
 		}
 	}

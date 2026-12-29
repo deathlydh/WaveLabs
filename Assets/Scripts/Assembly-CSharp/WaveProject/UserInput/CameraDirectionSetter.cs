@@ -21,7 +21,15 @@ namespace WaveProject.UserInput
 		private void Start()
 		{
 			LoadData();
-			_povCamera = _camera.GetCinemachineComponent<CinemachinePOV>();
+			EnsureInitialized();
+		}
+
+		private void EnsureInitialized()
+		{
+			if (_povCamera == null && _camera != null)
+			{
+				_povCamera = _camera.GetCinemachineComponent<CinemachinePOV>();
+			}
 		}
 
 		private void LoadData()
@@ -40,6 +48,10 @@ namespace WaveProject.UserInput
 		public void CustomUpdate(Vector2 delta)
 		{
 			if (!Input.GetMouseButton(1))
+				return;
+
+			EnsureInitialized();
+			if (_povCamera == null)
 				return;
 
 			_povCamera.m_HorizontalAxis.Value += delta.x * _moveSpeed;

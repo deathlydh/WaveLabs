@@ -31,8 +31,21 @@ namespace WaveProject.UserInput
 		private void Start()
 		{
 			LoadData();
+			EnsureInitialized();
+		}
+
+		private void EnsureInitialized()
+		{
+			if (_povCamera != null || _camera == null)
+			{
+				return;
+			}
+
 			_povCamera = _camera.GetCinemachineComponent<CinemachinePOV>();
-			_cameraValueRange = _defaultValueRange = (_povCamera.m_HorizontalAxis.m_MinValue, _povCamera.m_HorizontalAxis.m_MaxValue);
+			if (_povCamera != null)
+			{
+				_cameraValueRange = _defaultValueRange = (_povCamera.m_HorizontalAxis.m_MinValue, _povCamera.m_HorizontalAxis.m_MaxValue);
+			}
 		}
 
 		private void LoadData()
@@ -49,6 +62,12 @@ namespace WaveProject.UserInput
 
 		public void CustomUpdate(Vector2 _)
 		{
+			EnsureInitialized();
+			if (_camera == null || _rotatePoint == null || _povCamera == null)
+			{
+				return;
+			}
+
 			float direction = 0f;
 
 			if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow))

@@ -58,16 +58,33 @@ namespace WaveProject.Room
 
 		private static string ReadString()
 		{
-			string path = Path.Combine(Application.streamingAssetsPath, "description.txt");
-			if (!File.Exists(path))
+#if UNITY_WEBGL && !UNITY_EDITOR
+			return string.Empty;
+#else
+			string basePath = Application.streamingAssetsPath;
+			if (string.IsNullOrEmpty(basePath) || basePath.Contains("://"))
 			{
 				return string.Empty;
 			}
 
-			using (StreamReader reader = new StreamReader(path))
+			try
 			{
-				return reader.ReadToEnd();
+				string path = Path.Combine(basePath, "description.txt");
+				if (!File.Exists(path))
+				{
+					return string.Empty;
+				}
+
+				using (StreamReader reader = new StreamReader(path))
+				{
+					return reader.ReadToEnd();
+				}
 			}
+			catch (System.Exception)
+			{
+				return string.Empty;
+			}
+#endif
 		}
 	}
 }

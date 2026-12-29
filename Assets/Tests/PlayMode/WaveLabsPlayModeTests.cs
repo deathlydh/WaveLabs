@@ -1,0 +1,1287 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using DG.Tweening;
+using NUnit.Framework;
+using TMPro;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace WaveProject.Tests.PlayMode
+{
+	[TestFixture]
+	public class WaveLabsPlayModeTests
+	{
+		private const string ExpectedManualFallbackUrl = "https://disk.yandex.ru/i/9ZImFJTUBJf56Q";
+
+		private static readonly string[] AllScenes =
+		{
+			"MainMenu",
+			"Lab1",
+			"Lab2",
+			"Lab3",
+			"Lab4"
+		};
+
+		private static Assembly _runtimeAssembly;
+		private readonly List<string> _capturedErrors = new List<string>();
+		private bool _capturingLogs;
+
+		#region Lifecycle & Error Capture
+
+		[SetUp]
+		public void SetUp()
+		{
+			_capturedErrors.Clear();
+			StartLogCapture();
+		}
+
+		[TearDown]
+		public void TearDown()
+		{
+			StopLogCapture();
+			DOTween.KillAll();
+		}
+
+		private void StartLogCapture()
+		{
+			if (_capturingLogs)
+			{
+				return;
+			}
+
+			Application.logMessageReceived += OnLogMessageReceived;
+			_capturingLogs = true;
+		}
+
+		private void StopLogCapture()
+		{
+			if (!_capturingLogs)
+			{
+				return;
+			}
+
+			Application.logMessageReceived -= OnLogMessageReceived;
+			_capturingLogs = false;
+		}
+
+		private void OnLogMessageReceived(string condition, string stackTrace, LogType type)
+		{
+			bool isErrorType = type == LogType.Error || type == LogType.Exception || type == LogType.Assert;
+			bool hasExceptionMarker = !string.IsNullOrEmpty(condition) && (
+				condition.IndexOf("NullReferenceException", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				condition.IndexOf("MissingReferenceException", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				condition.IndexOf("UnassignedReferenceException", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				condition.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0);
+
+			if (isErrorType || hasExceptionMarker)
+			{
+				_capturedErrors.Add($"[{type}] {condition}\n{stackTrace}");
+			}
+		}
+
+		private void AssertNoCapturedErrors(string context)
+		{
+			if (_capturedErrors.Count > 0)
+			{
+				Assert.Fail(
+					$"[{context}] Captured {_capturedErrors.Count} runtime error(s)/exception(s):\n" +
+					string.Join("\n---\n", _capturedErrors));
+			}
+		}
+
+		private static IEnumerator LoadSceneAndTick(string sceneName, int frames = 10)
+		{
+			AsyncOperation loadOp = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
+			Assert.IsNotNull(loadOp, $"Failed to start loading scene '{sceneName}'. Ensure it is enabled in EditorBuildSettings.");
+
+			while (!loadOp.isDone)
+			{
+				yield return null;
+			}
+
+			Assert.AreEqual(sceneName, SceneManager.GetActiveScene().name, $"Active scene mismatch after loading '{sceneName}'.");
+
+			for (int i = 0; i < frames; i++)
+			{
+				yield return null;
+			}
+
+			yield return new WaitForFixedUpdate();
+			yield return null;
+		}
+
+		#endregion
+
+		#region Runtime Reflection Helpers (Assembly-CSharp)
+
+		private static Assembly RuntimeAssembly
+		{
+			get
+			{
+				if (_runtimeAssembly == null)
+				{
+					_runtimeAssembly = AppDomain.CurrentDomain
+						.GetAssemblies()
+						.FirstOrDefault(a => string.Equals(a.GetName().Name, "Assembly-CSharp", StringComparison.Ordinal));
+					Assert.IsNotNull(_runtimeAssembly, "Assembly-CSharp was not found in AppDomain.");
+				}
+
+				return _runtimeAssembly;
+			}
+		}
+
+		private static Type GetRuntimeType(string fullName)
+		{
+			Type t = RuntimeAssembly.GetType(fullName, throwOnError: false);
+			Assert.IsNotNull(t, $"Type '{fullName}' not found in Assembly-CSharp.");
+			return t;
+		}
+
+		private static UnityEngine.Object FindSingleRuntimeObject(string fullTypeName, bool includeInactive = false)
+		{
+			Type type = GetRuntimeType(fullTypeName);
+			FindObjectsInactive mode = includeInactive ? FindObjectsInactive.Include : FindObjectsInactive.Exclude;
+			UnityEngine.Object[] found = UnityEngine.Object.FindObjectsByType(type, mode, FindObjectsSortMode.None);
+			Assert.Greater(found.Length, 0, $"Expected at least one '{fullTypeName}' in active scene '{SceneManager.GetActiveScene().name}'.");
+			return found[0];
+		}
+
+		private static FieldInfo FindField(Type type, string fieldName)
+		{
+			Type current = type;
+			while (current != null)
+			{
+				FieldInfo fi = current.GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
+				if (fi != null)
+				{
+					return fi;
+				}
+
+				current = current.BaseType;
+			}
+
+			Assert.Fail($"Field '{fieldName}' not found on type '{type.FullName}'.");
+			return null;
+		}
+
+		private static T GetField<T>(object target, string fieldName)
+		{
+			return (T)FindField(target.GetType(), fieldName).GetValue(target);
+		}
+
+		private static void SetField(object target, string fieldName, object value)
+		{
+			FindField(target.GetType(), fieldName).SetValue(target, value);
+		}
+
+		private static T GetProperty<T>(object target, string propertyName)
+		{
+			Type current = target.GetType();
+			while (current != null)
+			{
+				PropertyInfo pi = current.GetProperty(propertyName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+				if (pi != null)
+				{
+					return (T)pi.GetValue(target);
+				}
+
+				current = current.BaseType;
+			}
+
+			Assert.Fail($"Property '{propertyName}' not found on type '{target.GetType().FullName}'.");
+			return default;
+		}
+
+		private static object InvokeMethod(object target, string methodName, params object[] args)
+		{
+			Type current = target.GetType();
+			while (current != null)
+			{
+				MethodInfo[] methods = current.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+				foreach (MethodInfo mi in methods)
+				{
+					if (mi.Name == methodName && ParametersMatch(mi.GetParameters(), args))
+					{
+						return mi.Invoke(target, args);
+					}
+				}
+
+				current = current.BaseType;
+			}
+
+			Assert.Fail($"Method '{methodName}' with {args.Length} arg(s) not found on type '{target.GetType().FullName}'.");
+			return null;
+		}
+
+		private static object InvokeStatic(string fullTypeName, string methodName, params object[] args)
+		{
+			Type type = GetRuntimeType(fullTypeName);
+			MethodInfo[] methods = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (MethodInfo mi in methods)
+			{
+				if (mi.Name == methodName && ParametersMatch(mi.GetParameters(), args))
+				{
+					return mi.Invoke(null, args);
+				}
+			}
+
+			Assert.Fail($"Static method '{fullTypeName}.{methodName}' with {args.Length} arg(s) not found.");
+			return null;
+		}
+
+		private static bool ParametersMatch(ParameterInfo[] parameters, object[] args)
+		{
+			if (args.Length > parameters.Length)
+			{
+				return false;
+			}
+
+			for (int i = 0; i < parameters.Length; i++)
+			{
+				if (i >= args.Length)
+				{
+					if (!parameters[i].IsOptional)
+					{
+						return false;
+					}
+
+					continue;
+				}
+
+				if (args[i] == null)
+				{
+					if (parameters[i].ParameterType.IsValueType && Nullable.GetUnderlyingType(parameters[i].ParameterType) == null)
+					{
+						return false;
+					}
+				}
+				else if (!parameters[i].ParameterType.IsInstanceOfType(args[i]))
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		private static object InvokeStaticWithDefaults(string fullTypeName, string methodName, params object[] providedArgs)
+		{
+			Type type = GetRuntimeType(fullTypeName);
+			MethodInfo[] methods = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+			foreach (MethodInfo mi in methods)
+			{
+				if (mi.Name != methodName)
+				{
+					continue;
+				}
+
+				ParameterInfo[] ps = mi.GetParameters();
+				if (!ParametersMatch(ps, providedArgs))
+				{
+					continue;
+				}
+
+				object[] fullArgs = new object[ps.Length];
+				for (int i = 0; i < ps.Length; i++)
+				{
+					fullArgs[i] = i < providedArgs.Length ? providedArgs[i] : ps[i].DefaultValue;
+				}
+
+				return mi.Invoke(null, fullArgs);
+			}
+
+			Assert.Fail($"Static method '{fullTypeName}.{methodName}' matching {providedArgs.Length} arg(s) not found.");
+			return null;
+		}
+
+		private static bool TryGetService(string serviceTypeName, out object service)
+		{
+			Type serviceManagerType = GetRuntimeType("WaveProject.Services.ServiceManager");
+			Type serviceType = GetRuntimeType(serviceTypeName);
+			MethodInfo genericTryGet = serviceManagerType
+				.GetMethod("TryGetService", BindingFlags.Static | BindingFlags.Public)
+				.MakeGenericMethod(serviceType);
+
+			object[] args = { null };
+			bool found = (bool)genericTryGet.Invoke(null, args);
+			service = args[0];
+			return found;
+		}
+
+		private static void AssertAncestorsIdentityRotation(Transform leaf, string label)
+		{
+			Transform parent = leaf.parent;
+			while (parent != null)
+			{
+				float angleFromIdentity = Quaternion.Angle(parent.rotation, Quaternion.identity);
+				Assert.Less(
+					angleFromIdentity,
+					0.1f,
+					$"{label}: ancestor '{parent.name}' has non-identity world rotation {parent.rotation.eulerAngles}, which would misalign world _arrow.rotation.");
+				parent = parent.parent;
+			}
+		}
+
+		private static void AssertQuaternionFinite(Quaternion q, string label)
+		{
+			Assert.IsFalse(float.IsNaN(q.x) || float.IsNaN(q.y) || float.IsNaN(q.z) || float.IsNaN(q.w), $"{label} has NaN quaternion.");
+			Assert.IsFalse(float.IsInfinity(q.x) || float.IsInfinity(q.y) || float.IsInfinity(q.z) || float.IsInfinity(q.w), $"{label} has Infinity quaternion.");
+		}
+
+		#endregion
+
+		#region 1. Clean Load & Tick of All 5 Build Scenes
+
+		[UnityTest]
+		public IEnumerator BuildSettings_ContainsAllFiveScenesEnabled()
+		{
+			// Unity Test Framework temporarily prepends an InitTestScene<timestamp> scene during PlayMode execution.
+			var projectScenes = new List<string>();
+			for (int i = 0; i < SceneManager.sceneCountInBuildSettings; i++)
+			{
+				string scenePath = SceneUtility.GetScenePathByBuildIndex(i);
+				string sceneName = Path.GetFileNameWithoutExtension(scenePath);
+				if (sceneName.StartsWith("InitTestScene", StringComparison.Ordinal))
+				{
+					continue;
+				}
+
+				projectScenes.Add(sceneName);
+			}
+
+			CollectionAssert.AreEqual(
+				AllScenes,
+				projectScenes,
+				"EditorBuildSettings must contain all 5 project scenes (MainMenu, Lab1, Lab2, Lab3, Lab4) enabled in order.");
+
+			yield return null;
+			AssertNoCapturedErrors("BuildSettings_ContainsAllFiveScenesEnabled");
+		}
+
+		[UnityTest]
+		public IEnumerator Scene_MainMenu_LoadsAndTicksWithoutErrors()
+		{
+			yield return LoadSceneAndTick("MainMenu", 10);
+
+			object mainMenu = FindSingleRuntimeObject("WaveProject.UI.MainMenu");
+			string manualPath = GetField<string>(mainMenu, "_manualPath");
+			Assert.AreEqual(
+				ExpectedManualFallbackUrl,
+				manualPath,
+				"MainMenu._manualPath should fall back to the official Yandex Disk URL when StreamingAssets/manual.pdf is absent.");
+
+			AssertNoCapturedErrors("Scene_MainMenu_LoadsAndTicksWithoutErrors");
+		}
+
+		[UnityTest]
+		public IEnumerator Scene_Lab1_LoadsAndTicksWithoutErrors()
+		{
+			yield return LoadSceneAndTick("Lab1", 10);
+
+			AssertLabCommonComponents("Lab1");
+			FindSingleRuntimeObject("WaveProject.CarriageStation");
+			FindSingleRuntimeObject("WaveProject.Lab1Calculation");
+			FindSingleRuntimeObject("WaveProject.InsertableWaveguidesController");
+
+			AssertNoCapturedErrors("Scene_Lab1_LoadsAndTicksWithoutErrors");
+		}
+
+		[UnityTest]
+		public IEnumerator Scene_Lab2_LoadsAndTicksWithoutErrors()
+		{
+			yield return LoadSceneAndTick("Lab2", 10);
+
+			AssertLabCommonComponents("Lab2");
+			FindSingleRuntimeObject("WaveProject.RotatableStation");
+			FindSingleRuntimeObject("WaveProject.Lab2Calculation");
+
+			AssertNoCapturedErrors("Scene_Lab2_LoadsAndTicksWithoutErrors");
+		}
+
+		[UnityTest]
+		public IEnumerator Scene_Lab3_LoadsAndTicksWithoutErrors()
+		{
+			yield return LoadSceneAndTick("Lab3", 10);
+
+			AssertLabCommonComponents("Lab3");
+			FindSingleRuntimeObject("WaveProject.Station.ReceivingAntenna");
+			FindSingleRuntimeObject("WaveProject.Station.PlateLogic.PlateGenerator");
+			FindSingleRuntimeObject("WaveProject.Lab3Calculation");
+
+			AssertNoCapturedErrors("Scene_Lab3_LoadsAndTicksWithoutErrors");
+		}
+
+		[UnityTest]
+		public IEnumerator Scene_Lab4_LoadsAndTicksWithoutErrors()
+		{
+			yield return LoadSceneAndTick("Lab4", 10);
+
+			AssertLabCommonComponents("Lab4");
+			FindSingleRuntimeObject("WaveProject.PowerUnit");
+			FindSingleRuntimeObject("WaveProject.Lab4Calculation");
+
+			AssertNoCapturedErrors("Scene_Lab4_LoadsAndTicksWithoutErrors");
+		}
+
+		private static void AssertLabCommonComponents(string sceneName)
+		{
+			Assert.IsNotNull(Camera.main, $"{sceneName}: Camera.main is null.");
+			FindSingleRuntimeObject("WaveProject.EntryPoint");
+			FindSingleRuntimeObject("WaveProject.Station.Generator");
+			FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			object menuUiView = FindSingleRuntimeObject("WaveProject.UI.MenuUIView", includeInactive: true);
+			string manualPath = GetField<string>(menuUiView, "_manualPath");
+			Assert.AreEqual(
+				ExpectedManualFallbackUrl,
+				manualPath,
+				$"{sceneName}: MenuUIView._manualPath should fall back to Yandex Disk URL when local manual.pdf is absent.");
+
+			Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputService), $"{sceneName}: InputController service missing.");
+			Assert.IsNotNull(inputService);
+			Assert.IsTrue(TryGetService("WaveProject.Services.RoutineService", out object routineService), $"{sceneName}: RoutineService missing.");
+			Assert.IsNotNull(routineService);
+		}
+
+		#endregion
+
+		#region 2. Sequential Scene Transitions & Cleanup (ServiceManager, DOTween, Events)
+
+		[UnityTest]
+		public IEnumerator SceneTransitions_FullCycle_CleansUpServicesAndActiveDOTweensWithoutErrors()
+		{
+			// MainMenu -> Lab1 -> MainMenu -> Lab2 -> Lab3 -> Lab4 -> MainMenu
+			yield return LoadSceneAndTick("MainMenu", 5);
+
+			// -> Lab1: trigger MenuUIView & HelpUIView DOTween animations mid-flight, then unload to MainMenu
+			yield return LoadSceneAndTick("Lab1", 5);
+			object lab1Menu = FindSingleRuntimeObject("WaveProject.UI.MenuUIView", includeInactive: true);
+			object lab1Help = FindSingleRuntimeObject("WaveProject.HelpUIView", includeInactive: true);
+			InvokeMethod(lab1Menu, "ToggleShowMenu");
+			InvokeMethod(lab1Help, "ToggleShowMenu");
+			Tween lab1MenuSeq = GetField<Tween>(lab1Menu, "_animationSequence");
+			Tween lab1HelpSeq = GetField<Tween>(lab1Help, "_animationSequence");
+			yield return null;
+			yield return null;
+			Assert.IsTrue(lab1MenuSeq != null && lab1MenuSeq.IsActive(), "Lab1 MenuUIView tween should be active before scene unload.");
+			Assert.IsTrue(lab1HelpSeq != null && lab1HelpSeq.IsActive(), "Lab1 HelpUIView tween should be active before scene unload.");
+
+			// -> MainMenu: verify EntryPoint.OnDestroy cleared ServiceManager and Lab1 tweens were killed cleanly
+			yield return LoadSceneAndTick("MainMenu", 8);
+			Assert.IsFalse(TryGetService("WaveProject.UserInput.InputController", out _), "InputController service leaked after unloading Lab1.");
+			Assert.IsFalse(TryGetService("WaveProject.Services.RoutineService", out _), "RoutineService leaked after unloading Lab1.");
+			Assert.IsFalse(lab1MenuSeq.IsActive(), "Lab1 MenuUIView sequence was not killed in OnDestroy.");
+			Assert.IsFalse(lab1HelpSeq.IsActive(), "Lab1 HelpUIView sequence was not killed in OnDestroy.");
+			Assert.AreEqual(0, DOTween.TotalPlayingTweens(), "No active DOTweens should remain after unloading Lab1 into MainMenu.");
+
+			// -> Lab2: start InsertInteractable.MoveUp tween mid-flight, then unload directly to Lab3
+			yield return LoadSceneAndTick("Lab2", 5);
+			object rotStation = FindSingleRuntimeObject("WaveProject.RotatableStation");
+			object currentInsert = GetField<object>(rotStation, "_currentInsert");
+			Assert.IsNotNull(currentInsert, "Lab2 _currentInsert should be initialized.");
+			InvokeMethod(currentInsert, "MoveUp", 1.5f, null);
+			Tween lab2InsertTween = GetField<Tween>(currentInsert, "_moveTween");
+			yield return null;
+			yield return null;
+			Assert.IsTrue(lab2InsertTween != null && lab2InsertTween.IsActive(), "Lab2 InsertInteractable tween should be active before scene unload.");
+
+			// -> Lab3: verify Lab2 tween killed on unload, then start Plate.MoveToAntenna tween mid-flight before unloading to Lab4
+			yield return LoadSceneAndTick("Lab3", 5);
+			Assert.IsFalse(lab2InsertTween.IsActive(), "Lab2 InsertInteractable tween was not killed in OnDestroy.");
+			object plateGen = FindSingleRuntimeObject("WaveProject.Station.PlateLogic.PlateGenerator");
+			Component metalPlate = GetField<Component>(plateGen, "_metalPlate");
+			Assert.IsNotNull(metalPlate, "Lab3 _metalPlate should be assigned.");
+			metalPlate.gameObject.SetActive(true);
+			InvokeMethod(metalPlate, "MoveToAntenna", 1.5f, null);
+			Tween lab3PlateTween = GetField<Tween>(metalPlate, "_moveTween");
+			yield return null;
+			yield return null;
+			Assert.IsTrue(lab3PlateTween != null && lab3PlateTween.IsActive(), "Lab3 Plate.MoveToAntenna tween should be active before scene unload.");
+
+			// -> Lab4: verify Lab3 tween killed on unload, then start PowerUnit wire swap DOPath + MenuUIView tween mid-flight
+			yield return LoadSceneAndTick("Lab4", 5);
+			Assert.IsFalse(lab3PlateTween.IsActive(), "Lab3 Plate tween was not killed in OnDestroy.");
+			object powerUnit = FindSingleRuntimeObject("WaveProject.PowerUnit");
+			InvokeMethod(powerUnit, "OpenChangeWiresMenu");
+			InvokeMethod(powerUnit, "ChangeWires");
+			Tween lab4PowerSeq = GetField<Tween>(powerUnit, "_animationSequence");
+			object lab4Menu = FindSingleRuntimeObject("WaveProject.UI.MenuUIView", includeInactive: true);
+			InvokeMethod(lab4Menu, "ToggleShowMenu");
+			Tween lab4MenuSeq = GetField<Tween>(lab4Menu, "_animationSequence");
+			yield return null;
+			yield return null;
+			Assert.IsTrue(lab4PowerSeq != null && lab4PowerSeq.IsActive(), "Lab4 PowerUnit sequence should be active before scene unload.");
+			Assert.IsTrue(lab4MenuSeq != null && lab4MenuSeq.IsActive(), "Lab4 MenuUIView sequence should be active before scene unload.");
+
+			// -> Final MainMenu: wait multiple frames to guarantee no MissingReferenceException from killed tweens
+			yield return LoadSceneAndTick("MainMenu", 10);
+			Assert.IsFalse(TryGetService("WaveProject.UserInput.InputController", out _), "InputController service leaked after unloading Lab4.");
+			Assert.IsFalse(TryGetService("WaveProject.Services.RoutineService", out _), "RoutineService leaked after unloading Lab4.");
+			Assert.IsFalse(lab4PowerSeq.IsActive(), "Lab4 PowerUnit sequence was not killed in OnDestroy.");
+			Assert.IsFalse(lab4MenuSeq.IsActive(), "Lab4 MenuUIView sequence was not killed in OnDestroy.");
+			Assert.AreEqual(0, DOTween.TotalPlayingTweens(), "No active DOTweens should remain after unloading Lab4 into MainMenu.");
+
+			AssertNoCapturedErrors("SceneTransitions_FullCycle_CleansUpServicesAndActiveDOTweensWithoutErrors");
+		}
+
+		#endregion
+
+		#region 3. End-to-End Lab 1 (Rectangular Waveguide H10)
+
+		[UnityTest]
+		public IEnumerator Lab1_EndToEnd_PhysicalRanges_Inserts_SignalAndZeroSet()
+		{
+			yield return LoadSceneAndTick("Lab1", 5);
+
+			object station = FindSingleRuntimeObject("WaveProject.CarriageStation");
+			object calculator = FindSingleRuntimeObject("WaveProject.Lab1Calculation");
+			object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+
+			// 1. Verify actual physical ranges in Lab1.unity against docs/MATH_MODELS.md
+			Component piston = GetField<Component>(station, "_piston");
+			Component longCarriage = GetField<Component>(station, "_longCarriage");
+			Component crossCarriage = GetField<Component>(station, "_crossCarriage");
+
+			Transform pistonLeft = GetField<Transform>(piston, "_leftPoint");
+			Transform pistonRight = GetField<Transform>(piston, "_rightPoint");
+			Transform longLeft = GetField<Transform>(longCarriage, "_leftPoint");
+			Transform longRight = GetField<Transform>(longCarriage, "_rightPoint");
+			Transform crossLeft = GetField<Transform>(crossCarriage, "_leftPoint");
+			Transform crossRight = GetField<Transform>(crossCarriage, "_rightPoint");
+
+			InvokeMethod(piston, "SetDefaultPosition", 0f);
+			float pistonMinM = (float)InvokeMethod(station, "GetPistonOffset");
+			InvokeMethod(piston, "SetDefaultPosition", 1f);
+			float pistonMaxM = (float)InvokeMethod(station, "GetPistonOffset");
+			float pistonRawSpanM = Mathf.Abs(pistonRight.position.z - pistonLeft.position.z);
+
+			InvokeMethod(longCarriage, "SetDefaultPosition", 0f);
+			float longMinM = (float)InvokeMethod(station, "GetLongOffset");
+			InvokeMethod(longCarriage, "SetDefaultPosition", 1f);
+			float longMaxM = (float)InvokeMethod(station, "GetLongOffset");
+			float longRawSpanM = Mathf.Abs(longRight.localPosition.z - longLeft.localPosition.z);
+
+			InvokeMethod(crossCarriage, "SetDefaultPosition", 0f);
+			float crossMinM = (float)InvokeMethod(station, "GetCrossOffset");
+			InvokeMethod(crossCarriage, "SetDefaultPosition", 1f);
+			float crossMaxM = (float)InvokeMethod(station, "GetCrossOffset");
+			float crossRawSpanM = Mathf.Abs(crossRight.position.x - crossLeft.position.x);
+
+			Debug.Log(
+				$"[PlayMode QA][Lab1 Ranges] " +
+				$"Piston: [{pistonMinM:F5}, {pistonMaxM:F5}] m (raw dZ={pistonRawSpanM:F5} m, spec [0, 0.070]); " +
+				$"LongCarriage: [{longMinM:F5}, {longMaxM:F5}] m (raw dZ={longRawSpanM:F5} m / 3, spec [0, 0.172]); " +
+				$"CrossCarriage: [{crossMinM:F5}, {crossMaxM:F5}] m (raw dX={crossRawSpanM:F5} m / 5, spec [0, 0.023])");
+
+			Assert.AreEqual(0f, pistonMinM, 1e-4f);
+			Assert.AreEqual(0.070f, pistonMaxM, 1e-3f, "Lab1 piston range must match 0.070 m from docs/MATH_MODELS.md");
+			Assert.AreEqual(0f, longMinM, 1e-4f);
+			Assert.AreEqual(0.172f, longMaxM, 1e-3f, "Lab1 longitudinal carriage range must match 0.172 m from docs/MATH_MODELS.md");
+			Assert.AreEqual(0f, crossMinM, 1e-4f);
+			Assert.AreEqual(0.023f, crossMaxM, 1e-3f, "Lab1 transverse carriage range must match 0.023 m from docs/MATH_MODELS.md");
+
+			// Verify Receiver arrow parent orientation is identity so world rotation == local rotation
+			Transform receiverArrow = GetField<Transform>(receiver, "_arrow");
+			Assert.IsNotNull(receiverArrow);
+			AssertAncestorsIdentityRotation(receiverArrow, "Lab1 Receiver._arrow");
+
+			// 2. Enable Generator (9000 MHz, power=75 -> n_g=1.5) and Receiver (gain=1.0, zeroOffset=10)
+			object freqHandle = GetField<object>(generator, "_frequencyHandle");
+			object powerHandle = GetField<object>(generator, "_powerHandle");
+			object scaleHandle = GetField<object>(receiver, "_scaleFactorHandle");
+			object zeroHandle = GetField<object>(receiver, "_zeroOffsetHandle");
+
+			InvokeMethod(freqHandle, "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(powerHandle, "SetDefaultValue", 75f, 0f, 100f);
+			InvokeMethod(scaleHandle, "SetDefaultValue", 1f, 0f, 2f);
+			InvokeMethod(zeroHandle, "SetDefaultValue", 10f, 0f, 15f);
+
+			InvokeMethod(generator, "ToggleEnabling", true);
+			InvokeMethod(receiver, "TogglePower", true);
+			InvokeMethod(receiver, "ToggleZeroSetter", false);
+
+			yield return null;
+			yield return null;
+
+			float actualFreq = GetProperty<float>(receiver, "Frequency");
+			float actualPowerFactor = GetProperty<float>(receiver, "PowerFactor");
+			float actualGain = GetField<float>(receiver, "_defaultScaleFactor");
+			float actualZeroOffset = GetField<float>(receiver, "_zeroOffset");
+
+			Assert.AreEqual(9000f, actualFreq, 15f);
+			Assert.AreEqual(1.5f, actualPowerFactor, 0.15f);
+			Assert.AreEqual(1f, actualGain, 0.05f);
+			Assert.AreEqual(10f, actualZeroOffset, 0.5f);
+
+			Type slotEnumType = GetRuntimeType("WaveProject.PhysicsModels.Lab1SlotType");
+			Type probeEnumType = GetRuntimeType("WaveProject.PhysicsModels.Lab1ProbeType");
+			object slotLong = Enum.Parse(slotEnumType, "Longitudinal");
+			object slotTrans = Enum.Parse(slotEnumType, "Transverse");
+			object probePin = Enum.Parse(probeEnumType, "Pin");
+			object probeLoop = Enum.Parse(probeEnumType, "Loop");
+
+			// 3a. Longitudinal + Pin at two carriage/piston positions
+			SetField(station, "longInsert", true);
+			SetField(station, "crossInsert", false);
+			SetField(station, "loopInsert", false);
+
+			InvokeMethod(piston, "SetDefaultPosition", 0.25f);
+			InvokeMethod(longCarriage, "SetDefaultPosition", 0.30f);
+			yield return null;
+			yield return null;
+
+			float zKz1 = (float)InvokeMethod(station, "GetPistonOffset");
+			float zLong1 = (float)InvokeMethod(station, "GetLongOffset");
+			double z1 = (double)InvokeStaticWithDefaults("WaveProject.PhysicsModels.Lab1Math", "CalculateLongitudinalZ", (double)zKz1, (double)zLong1);
+			double expectedSq1 = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab1Math",
+				"CalculateSquaredSignalTerm",
+				(double)actualPowerFactor, (double)actualFreq, slotLong, probePin, 1.0, z1);
+			float resultLongPin1 = GetField<float>(receiver, "_result");
+			Assert.IsFalse(float.IsNaN(resultLongPin1), "Lab1 Longitudinal Pin _result must not be NaN.");
+			Assert.AreEqual((float)(expectedSq1 * actualGain * 100.0), resultLongPin1, 0.25f, "Lab1 Longitudinal Pin mismatch at pos 1.");
+
+			// Move carriage & piston -> signal must change and match Lab1Math
+			InvokeMethod(piston, "SetDefaultPosition", 0.80f);
+			InvokeMethod(longCarriage, "SetDefaultPosition", 0.72f);
+			yield return null;
+			yield return null;
+
+			float zKz2 = (float)InvokeMethod(station, "GetPistonOffset");
+			float zLong2 = (float)InvokeMethod(station, "GetLongOffset");
+			double z2 = (double)InvokeStaticWithDefaults("WaveProject.PhysicsModels.Lab1Math", "CalculateLongitudinalZ", (double)zKz2, (double)zLong2);
+			double expectedSq2 = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab1Math",
+				"CalculateSquaredSignalTerm",
+				(double)actualPowerFactor, (double)actualFreq, slotLong, probePin, 1.0, z2);
+			float resultLongPin2 = GetField<float>(receiver, "_result");
+			Assert.AreEqual((float)(expectedSq2 * actualGain * 100.0), resultLongPin2, 0.25f, "Lab1 Longitudinal Pin mismatch at pos 2.");
+			Assert.Greater(Mathf.Abs(resultLongPin2 - resultLongPin1), 1f, "Lab1 signal should vary when moving piston/carriage.");
+
+			// 3b. Longitudinal + Loop at same position -> pin + loop == (n_g^2 * n_p * 100)
+			SetField(station, "loopInsert", true);
+			yield return null;
+			yield return null;
+
+			double expectedLongLoopSq = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab1Math",
+				"CalculateSquaredSignalTerm",
+				(double)actualPowerFactor, (double)actualFreq, slotLong, probeLoop, 1.0, z2);
+			float resultLongLoop = GetField<float>(receiver, "_result");
+			Assert.AreEqual((float)(expectedLongLoopSq * actualGain * 100.0), resultLongLoop, 0.25f, "Lab1 Longitudinal Loop mismatch.");
+			Assert.AreEqual(actualPowerFactor * actualPowerFactor * actualGain * 100f, resultLongPin2 + resultLongLoop, 0.5f, "Lab1 Pin + Loop standing-wave quadrature.");
+
+			// 3c. Transverse + Pin vs Loop at waveguide center x = a/2 (t = 0.5)
+			SetField(station, "longInsert", false);
+			SetField(station, "crossInsert", true);
+			SetField(station, "loopInsert", false);
+
+			// Pick piston offset near an antinode of sin(2*pi*z / lambda_g)
+			double lambdaG = (double)InvokeStaticWithDefaults("WaveProject.PhysicsModels.Lab1Math", "CalculateWaveguideWavelengthFromMHz", (double)actualFreq);
+			float zAntinodeKz = (float)(Math.Ceiling((0.421 / (lambdaG * 0.5)) - 0.5) * (lambdaG * 0.5) + lambdaG * 0.25 - 0.421);
+			float tAntinode = Mathf.Clamp01(zAntinodeKz / 0.070f);
+
+			InvokeMethod(piston, "SetDefaultPosition", tAntinode);
+			InvokeMethod(crossCarriage, "SetDefaultPosition", 0.5f);
+			yield return null;
+			yield return null;
+
+			float xCenter = (float)InvokeMethod(station, "GetCrossOffset");
+			float zKzTrans = (float)InvokeMethod(station, "GetPistonOffset");
+			double zTrans = (double)InvokeStaticWithDefaults("WaveProject.PhysicsModels.Lab1Math", "CalculateTransverseZ", (double)zKzTrans);
+			double expectedCrossPinSq = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab1Math",
+				"CalculateSquaredSignalTerm",
+				(double)actualPowerFactor, (double)actualFreq, slotTrans, probePin, (double)xCenter, zTrans);
+			float resultCrossPin = GetField<float>(receiver, "_result");
+			Assert.AreEqual((float)(expectedCrossPinSq * actualGain * 100.0), resultCrossPin, 0.35f, "Lab1 Transverse Pin mismatch at center.");
+			Assert.Greater(resultCrossPin, 50f, "Transverse Pin at x=a/2 and z antinode should produce strong signal.");
+
+			// Switch to Loop at x = a/2 -> node (~0)
+			SetField(station, "loopInsert", true);
+			yield return null;
+			yield return null;
+
+			float resultCrossLoopCenter = GetField<float>(receiver, "_result");
+			Assert.Less(resultCrossLoopCenter, 1f, "Transverse Loop at x=a/2 must sit near field node (0).");
+
+			// Move Loop to wall x = 0 -> max
+			InvokeMethod(crossCarriage, "SetDefaultPosition", 0f);
+			yield return null;
+			yield return null;
+
+			float resultCrossLoopWall = GetField<float>(receiver, "_result");
+			Assert.Greater(resultCrossLoopWall, 50f, "Transverse Loop at wall x=0 must see strong magnetic field.");
+
+			// 4. Zero-set switch (p_ун = 1): arrow and text must move to n_ун (~10) even with strong signal (>50)
+			TMP_Text receiverText = GetField<TMP_Text>(receiver, "_text");
+			float arrowRange = GetField<float>(receiver, "_arrowAngleRange");
+
+			// First wait briefly with p_ун = 0 so needle rises well above n_ун
+			float startWait = Time.time;
+			while (Time.time - startWait < 2.0f)
+			{
+				if (float.TryParse(receiverText.text, out float currentDisplay) && currentDisplay > 40f)
+				{
+					break;
+				}
+
+				yield return null;
+			}
+
+			Assert.IsTrue(float.TryParse(receiverText.text, out float preZeroDisplay), $"Receiver text '{receiverText.text}' should parse as number.");
+			Assert.Greater(preZeroDisplay, 40f, "Before enabling zero-set, meter needle should rise above 40.");
+
+			// Now enable zero-set (p_ун = 1) -> needle must converge to actualZeroOffset (~10)
+			InvokeMethod(receiver, "ToggleZeroSetter", true);
+			startWait = Time.time;
+			while (Time.time - startWait < 3.0f)
+			{
+				if (float.TryParse(receiverText.text, out float currentDisplay) && Mathf.Abs(currentDisplay - actualZeroOffset) <= 1.5f)
+				{
+					break;
+				}
+
+				yield return null;
+			}
+
+			Assert.IsTrue(float.TryParse(receiverText.text, out float zeroDisplay));
+			Assert.AreEqual(actualZeroOffset, zeroDisplay, 1.5f, "With zero-set ON (p_ун=1), receiver display must settle on n_ун.");
+			AssertQuaternionFinite(receiverArrow.rotation, "Lab1 Receiver._arrow");
+
+			Quaternion expectedZeroRot = (Quaternion)InvokeStatic(
+				"WaveProject.Utility.Utils",
+				"GetRotationInRange",
+				actualZeroOffset, 0f, 100f, -arrowRange, arrowRange, Vector3.right);
+			Assert.Less(
+				Quaternion.Angle(receiverArrow.rotation, expectedZeroRot),
+				3.0f,
+				"With zero-set ON (p_ун=1), receiver arrow rotation must align with n_ун.");
+
+			AssertNoCapturedErrors("Lab1_EndToEnd_PhysicalRanges_Inserts_SignalAndZeroSet");
+		}
+
+		#endregion
+
+		#region 4. End-to-End Lab 2 (Circular Waveguide E01 / H11)
+
+		[UnityTest]
+		public IEnumerator Lab2_EndToEnd_PhysicalRanges_SmoothAndStepped_MinFrequency7500NoNaN()
+		{
+			yield return LoadSceneAndTick("Lab2", 5);
+
+			object station = FindSingleRuntimeObject("WaveProject.RotatableStation");
+			object calculator = FindSingleRuntimeObject("WaveProject.Lab2Calculation");
+			object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+
+			// 1. Verify actual piston physical range and 0..360 deg probe rotation
+			Component piston = GetField<Component>(station, "_piston");
+			object rotatablePart = GetField<object>(station, "_rotatablePart");
+
+			Transform pistonLeft = GetField<Transform>(piston, "_leftPoint");
+			Transform pistonRight = GetField<Transform>(piston, "_rightPoint");
+
+			InvokeMethod(piston, "SetDefaultPosition", 0f);
+			float pistonMinM = (float)InvokeMethod(station, "GetPistonOffset");
+			InvokeMethod(piston, "SetDefaultPosition", 1f);
+			float pistonMaxM = (float)InvokeMethod(station, "GetPistonOffset");
+			float pistonRawSpanM = Mathf.Abs(pistonRight.position.z - pistonLeft.position.z);
+
+			Debug.Log(
+				$"[PlayMode QA][Lab2 Ranges] " +
+				$"Piston: [{pistonMinM:F5}, {pistonMaxM:F5}] m (raw world dZ={pistonRawSpanM:F5} m, spec [0, 0.070]); " +
+				$"Probe rotation sweep: 0..360 deg");
+
+			Assert.AreEqual(0f, pistonMinM, 1e-4f);
+			Assert.AreEqual(0.070f, pistonMaxM, 1e-3f, "Lab2 piston range must match 0.070 m from docs/MATH_MODELS.md");
+
+			foreach (float deg in new[] { 0f, 45f, 90f, 180f, 270f, 359f })
+			{
+				InvokeMethod(rotatablePart, "SetDefaultRotation", deg);
+				float reported = (float)InvokeMethod(station, "GetRotation");
+				Assert.AreEqual(deg, reported, 0.25f, $"Lab2 GetRotation mismatch at {deg} deg.");
+			}
+
+			Transform receiverArrow = GetField<Transform>(receiver, "_arrow");
+			AssertAncestorsIdentityRotation(receiverArrow, "Lab2 Receiver._arrow");
+
+			// 2. Enable Generator (9000 MHz, power=50 -> n_g=1.0) and Receiver (gain=1.0)
+			object freqHandle = GetField<object>(generator, "_frequencyHandle");
+			object powerHandle = GetField<object>(generator, "_powerHandle");
+			object scaleHandle = GetField<object>(receiver, "_scaleFactorHandle");
+
+			InvokeMethod(freqHandle, "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(powerHandle, "SetDefaultValue", 50f, 0f, 100f);
+			InvokeMethod(scaleHandle, "SetDefaultValue", 1f, 0f, 2f);
+
+			InvokeMethod(generator, "ToggleEnabling", true);
+			InvokeMethod(receiver, "TogglePower", true);
+			InvokeMethod(receiver, "ToggleZeroSetter", false);
+			yield return null;
+			yield return null;
+
+			float actualFreq = GetProperty<float>(receiver, "Frequency");
+			float actualPowerFactor = GetProperty<float>(receiver, "PowerFactor");
+			float actualGain = GetField<float>(receiver, "_defaultScaleFactor");
+
+			// 3a. Smooth transition (_isConnectionSmooth = true): depends on sin(|phi|) and piston z
+			SetField(calculator, "_isConnectionSmooth", true);
+			InvokeMethod(piston, "SetDefaultPosition", 0.35f);
+
+			InvokeMethod(rotatablePart, "SetDefaultRotation", 0f);
+			yield return null;
+			yield return null;
+			float smoothPhi0 = GetField<float>(receiver, "_result");
+			Assert.AreEqual(0f, smoothPhi0, 0.1f, "Smooth transition at phi=0 deg must yield 0 signal.");
+
+			InvokeMethod(rotatablePart, "SetDefaultRotation", 90f);
+			yield return null;
+			yield return null;
+			float z1 = (float)InvokeMethod(station, "GetPistonOffset");
+			float phi1 = (float)InvokeMethod(station, "GetRotation");
+			double expectedSmooth90 = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab2Math",
+				"CalculateSquaredSignal",
+				(double)actualPowerFactor, (double)actualFreq, (double)z1, (double)phi1, true);
+			float smoothPhi90 = GetField<float>(receiver, "_result");
+			Assert.AreEqual((float)(expectedSmooth90 * actualGain * 100.0), smoothPhi90, 0.35f, "Lab2 smooth phi=90 mismatch.");
+
+			// Move piston -> signal changes and matches Lab2Math
+			InvokeMethod(piston, "SetDefaultPosition", 0.85f);
+			yield return null;
+			yield return null;
+			float z2 = (float)InvokeMethod(station, "GetPistonOffset");
+			double expectedSmooth90Moved = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab2Math",
+				"CalculateSquaredSignal",
+				(double)actualPowerFactor, (double)actualFreq, (double)z2, (double)phi1, true);
+			float smoothPhi90Moved = GetField<float>(receiver, "_result");
+			Assert.AreEqual((float)(expectedSmooth90Moved * actualGain * 100.0), smoothPhi90Moved, 0.35f, "Lab2 smooth piston shift mismatch.");
+			Assert.Greater(Mathf.Abs(smoothPhi90Moved - smoothPhi90), 0.5f, "Lab2 smooth signal must respond to piston shift.");
+
+			// 3b. Stepped transition (_isConnectionSmooth = false): E01 present even at phi = 0 deg
+			SetField(calculator, "_isConnectionSmooth", false);
+			InvokeMethod(rotatablePart, "SetDefaultRotation", 0f);
+			InvokeMethod(piston, "SetDefaultPosition", 0.40f);
+			yield return null;
+			yield return null;
+
+			float zStep = (float)InvokeMethod(station, "GetPistonOffset");
+			double expectedStepPhi0 = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab2Math",
+				"CalculateSquaredSignal",
+				(double)actualPowerFactor, (double)actualFreq, (double)zStep, 0.0, false);
+			float stepPhi0 = GetField<float>(receiver, "_result");
+			Assert.AreEqual((float)(expectedStepPhi0 * actualGain * 100.0), stepPhi0, 0.35f, "Lab2 stepped phi=0 mismatch.");
+			Assert.Greater(stepPhi0, 1f, "Stepped transition at phi=0 deg (9000 MHz) must show non-zero E01 wave.");
+
+			// Rotate probe to 90 deg in stepped mode -> reacts to phi (H11 superposition)
+			InvokeMethod(rotatablePart, "SetDefaultRotation", 90f);
+			yield return null;
+			yield return null;
+
+			double expectedStepPhi90 = (double)InvokeStaticWithDefaults(
+				"WaveProject.PhysicsModels.Lab2Math",
+				"CalculateSquaredSignal",
+				(double)actualPowerFactor, (double)actualFreq, (double)zStep, 90.0, false);
+			float stepPhi90 = GetField<float>(receiver, "_result");
+			Assert.AreEqual((float)(expectedStepPhi90 * actualGain * 100.0), stepPhi90, 0.35f, "Lab2 stepped phi=90 mismatch.");
+			Assert.Greater(Mathf.Abs(stepPhi90 - stepPhi0), 0.5f, "Lab2 stepped signal must respond to probe angle phi.");
+
+			// 4. Minimum frequency 7500 MHz (below E01 cutoff ~7654 MHz): ZERO NaN/Infinity in both smooth and stepped modes!
+			InvokeMethod(freqHandle, "SetDefaultValue", 7500f, 7500f, 10500f);
+			foreach (bool smooth in new[] { true, false })
+			{
+				SetField(calculator, "_isConnectionSmooth", smooth);
+				yield return null;
+				yield return null;
+
+				float freq7500 = GetProperty<float>(receiver, "Frequency");
+				Assert.AreEqual(7500f, freq7500, 15f);
+
+				float wl = GetField<float>(calculator, "waveLength");
+				float wlE01 = GetField<float>(calculator, "secondaryWaveLength");
+				float wlH11 = GetField<float>(calculator, "closedWaveLength");
+				float res7500 = GetField<float>(receiver, "_result");
+				TMP_Text recText = GetField<TMP_Text>(receiver, "_text");
+
+				Assert.IsFalse(float.IsNaN(wl) || float.IsInfinity(wl), $"Lab2 7500 MHz waveLength invalid (smooth={smooth}).");
+				Assert.IsFalse(float.IsNaN(wlE01) || float.IsInfinity(wlE01), $"Lab2 7500 MHz secondaryWaveLength invalid (smooth={smooth}).");
+				Assert.IsFalse(float.IsNaN(wlH11) || float.IsInfinity(wlH11), $"Lab2 7500 MHz closedWaveLength invalid (smooth={smooth}).");
+				Assert.IsFalse(float.IsNaN(res7500) || float.IsInfinity(res7500), $"Lab2 7500 MHz Receiver._result invalid (smooth={smooth}).");
+				Assert.IsFalse(recText.text.Contains("NaN"), $"Lab2 7500 MHz Receiver text contains NaN (smooth={smooth}).");
+				AssertQuaternionFinite(receiverArrow.rotation, $"Lab2 7500 MHz Receiver._arrow (smooth={smooth})");
+			}
+
+			AssertNoCapturedErrors("Lab2_EndToEnd_PhysicalRanges_SmoothAndStepped_MinFrequency7500NoNaN");
+		}
+
+		#endregion
+
+		#region 5. End-to-End Lab 3 (Polarization & Phase-Shift Plates)
+
+		[UnityTest]
+		public IEnumerator Lab3_EndToEnd_PlateGeneratorRanges_EmptyMetalDielectricAndHornRotation()
+		{
+			yield return LoadSceneAndTick("Lab3", 5);
+
+			object plateGenerator = FindSingleRuntimeObject("WaveProject.Station.PlateLogic.PlateGenerator");
+			object antenna = FindSingleRuntimeObject("WaveProject.Station.ReceivingAntenna");
+			object calculator = FindSingleRuntimeObject("WaveProject.Lab3Calculation");
+			object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+
+			// 1. Verify actual PlateGenerator serialized ranges in Lab3.unity (mm and epsilon)
+			float lengthMin = GetField<float>(plateGenerator, "_lengthMinValue");
+			float lengthMax = GetField<float>(plateGenerator, "_lengthMaxValue");
+			float thicknessMin = GetField<float>(plateGenerator, "_thicknessMinValue");
+			float thicknessMax = GetField<float>(plateGenerator, "_thicknessMaxValue");
+			float epsMin = GetField<float>(plateGenerator, "_resistanceMinValue");
+			float epsMax = GetField<float>(plateGenerator, "_resistanceMaxValue");
+
+			Debug.Log(
+				$"[PlayMode QA][Lab3 PlateGenerator Ranges] " +
+				$"Length: [{lengthMin}, {lengthMax}] mm; " +
+				$"Thickness: [{thicknessMin}, {thicknessMax}] mm; " +
+				$"Permittivity (eps): [{epsMin}, {epsMax}]");
+
+			Assert.Greater(lengthMin, 0f);
+			Assert.AreEqual(1f, lengthMin, 1e-4f);
+			Assert.AreEqual(200f, lengthMax, 1e-4f);
+			Assert.AreEqual(0.1f, thicknessMin, 1e-4f);
+			Assert.AreEqual(5f, thicknessMax, 1e-4f);
+			Assert.AreEqual(2f, epsMin, 1e-4f);
+			Assert.AreEqual(10f, epsMax, 1e-4f);
+
+			Transform receiverArrow = GetField<Transform>(receiver, "_arrow");
+			AssertAncestorsIdentityRotation(receiverArrow, "Lab3 Receiver._arrow");
+
+			// 2. Enable Generator (9000 MHz, power=50 -> n_g=1.0) and Receiver (gain=1.0)
+			object freqHandle = GetField<object>(generator, "_frequencyHandle");
+			object powerHandle = GetField<object>(generator, "_powerHandle");
+			object scaleHandle = GetField<object>(receiver, "_scaleFactorHandle");
+			object hornRotatePart = GetField<object>(antenna, "_rotatePart");
+
+			InvokeMethod(freqHandle, "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(powerHandle, "SetDefaultValue", 50f, 0f, 100f);
+			InvokeMethod(scaleHandle, "SetDefaultValue", 1f, 0f, 2f);
+
+			InvokeMethod(generator, "ToggleEnabling", true);
+			InvokeMethod(receiver, "TogglePower", true);
+			InvokeMethod(receiver, "ToggleZeroSetter", false);
+			yield return null;
+			yield return null;
+
+			float actualFreq = GetProperty<float>(receiver, "Frequency");
+			float actualPowerFactor = GetProperty<float>(receiver, "PowerFactor");
+			float actualGain = GetField<float>(receiver, "_defaultScaleFactor");
+			double lambda = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "ComputeFreeSpaceWavelengthFromMHz", (double)actualFreq);
+
+			Type plateTypeEnum = GetRuntimeType("WaveProject.Station.PlateLogic.Plates.PlateType");
+			object plateNone = Enum.Parse(plateTypeEnum, "None");
+			object plateMetal = Enum.Parse(plateTypeEnum, "Metal");
+			object plateDielectric = Enum.Parse(plateTypeEnum, "Dielectric");
+
+			// 3a. Empty plate: sweeps horn theta = 0, 45, 90 deg -> peak at 0 deg, null at 90 deg
+			InvokeMethod(calculator, "SetPhaseShiftPlate", plateNone, 0f, 0f, 0f);
+			float emptyAt0 = 0f;
+			float emptyAt90 = 0f;
+			foreach (float deg in new[] { 0f, 45f, 90f })
+			{
+				InvokeMethod(hornRotatePart, "SetDefaultRotation", deg);
+				yield return null;
+				yield return null;
+
+				float thetaDeg = (float)InvokeMethod(antenna, "GetRotation");
+				double thetaRad = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "DegreesToRadians", (double)thetaDeg);
+				double polSq = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "ComputeEmptySignalLevel", thetaRad);
+				double expectedCalc = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "ComputeCalculatorValue", (double)actualPowerFactor, polSq);
+				float actualResult = GetField<float>(receiver, "_result");
+
+				Assert.IsFalse(float.IsNaN(actualResult), $"Lab3 empty plate NaN at theta={deg}");
+				Assert.AreEqual((float)(expectedCalc * actualGain * 100.0), actualResult, 0.35f, $"Lab3 empty plate mismatch at theta={deg}");
+
+				if (Mathf.Approximately(deg, 0f)) emptyAt0 = actualResult;
+				if (Mathf.Approximately(deg, 90f)) emptyAt90 = actualResult;
+			}
+			Assert.Greater(emptyAt0 - emptyAt90, 50f, "Lab3 empty plate signal must drop from peak (0 deg) to null (90 deg).");
+
+			// 3b. Metal plate (l = 50 mm, t = 2 mm)
+			InvokeMethod(calculator, "SetPhaseShiftPlate", plateMetal, 50f, 2f, 0f);
+			var metalReadings = new List<float>();
+			foreach (float deg in new[] { 0f, 35f, 70f, 125f })
+			{
+				InvokeMethod(hornRotatePart, "SetDefaultRotation", deg);
+				yield return null;
+				yield return null;
+
+				float thetaDeg = (float)InvokeMethod(antenna, "GetRotation");
+				double thetaRad = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "DegreesToRadians", (double)thetaDeg);
+				double polSq = (double)InvokeStaticWithDefaults("WaveProject.PhysicsModels.Lab3Math", "ComputeMetalSignalLevel", thetaRad, lambda, 0.050, 0.002);
+				double expectedCalc = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "ComputeCalculatorValue", (double)actualPowerFactor, polSq);
+				float actualResult = GetField<float>(receiver, "_result");
+
+				Assert.IsFalse(float.IsNaN(actualResult), $"Lab3 metal plate NaN at theta={deg}");
+				Assert.AreEqual((float)(expectedCalc * actualGain * 100.0), actualResult, 0.35f, $"Lab3 metal plate mismatch at theta={deg}");
+				metalReadings.Add(actualResult);
+			}
+			Assert.Greater(metalReadings.Max() - metalReadings.Min(), 5f, "Lab3 metal plate signal must vary with horn angle theta.");
+
+			// 3c. Dielectric plate (l = 30 mm, t = 2 mm, eps = 4.5)
+			InvokeMethod(calculator, "SetPhaseShiftPlate", plateDielectric, 30f, 2f, 4.5f);
+			var dielectricReadings = new List<float>();
+			foreach (float deg in new[] { 0f, 30f, 60f, 110f })
+			{
+				InvokeMethod(hornRotatePart, "SetDefaultRotation", deg);
+				yield return null;
+				yield return null;
+
+				float thetaDeg = (float)InvokeMethod(antenna, "GetRotation");
+				double thetaRad = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "DegreesToRadians", (double)thetaDeg);
+				double polSq = (double)InvokeStaticWithDefaults("WaveProject.PhysicsModels.Lab3Math", "ComputeDielectricSignalLevel", thetaRad, lambda, 0.030, 0.002, 4.5);
+				double expectedCalc = (double)InvokeStatic("WaveProject.PhysicsModels.Lab3Math", "ComputeCalculatorValue", (double)actualPowerFactor, polSq);
+				float actualResult = GetField<float>(receiver, "_result");
+
+				Assert.IsFalse(float.IsNaN(actualResult), $"Lab3 dielectric plate NaN at theta={deg}");
+				Assert.AreEqual((float)(expectedCalc * actualGain * 100.0), actualResult, 0.35f, $"Lab3 dielectric plate mismatch at theta={deg}");
+				dielectricReadings.Add(actualResult);
+			}
+			Assert.Greater(dielectricReadings.Max() - dielectricReadings.Min(), 5f, "Lab3 dielectric plate signal must vary with horn angle theta.");
+
+			AssertNoCapturedErrors("Lab3_EndToEnd_PlateGeneratorRanges_EmptyMetalDielectricAndHornRotation");
+		}
+
+		#endregion
+
+		#region 6. End-to-End Lab 4 (Faraday Effect in Ferrite)
+
+		[UnityTest]
+		public IEnumerator Lab4_EndToEnd_ExtraHandles_PowerUnitCurrent_WireSwapRatioAndInputBlocking()
+		{
+			yield return LoadSceneAndTick("Lab4", 5);
+
+			object entryPoint = FindSingleRuntimeObject("WaveProject.EntryPoint");
+			object powerUnit = FindSingleRuntimeObject("WaveProject.PowerUnit");
+			object calculator = FindSingleRuntimeObject("WaveProject.Lab4Calculation");
+			object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+
+			// 1. Verify extra handles mode is enabled across EntryPoint, Generator, and Receiver
+			Assert.IsTrue(GetField<bool>(entryPoint, "useExtraHandles"), "Lab4 EntryPoint.useExtraHandles must be true.");
+			Assert.IsTrue(GetField<bool>(generator, "DBhandleIsActive"), "Lab4 Generator must run in dB weakening mode.");
+			Assert.IsTrue(GetField<bool>(receiver, "_multiplierIsEnabled"), "Lab4 Receiver must enable scale multiplier handle.");
+
+			object multiplierHandle = GetField<object>(receiver, "_scaleMultiplierHandle");
+			List<float> multiplierStates = GetField<List<float>>(multiplierHandle, "states");
+			Assert.IsNotNull(multiplierStates);
+			Assert.GreaterOrEqual(multiplierStates.Count, 3, "Lab4 Receiver multiplier handle must have at least 3 states (x1, x10, x100).");
+			Assert.IsTrue(multiplierStates.Contains(1f) && multiplierStates.Contains(10f) && multiplierStates.Contains(100f),
+				$"Lab4 multiplier states missing 1/10/100: [{string.Join(", ", multiplierStates)}]");
+
+			float minCurrent = GetField<float>(powerUnit, "_minPower");
+			float maxCurrent = GetField<float>(powerUnit, "_maxPower");
+			Debug.Log(
+				$"[PlayMode QA][Lab4 Config] " +
+				$"PowerUnit current range: [{minCurrent}, {maxCurrent}] A; " +
+				$"Receiver multiplier states: [{string.Join(", ", multiplierStates)}]; " +
+				$"gamma={GetProperty<float>(calculator, "FerriteAttenuationDiffDb"):F2} dB");
+
+			Assert.AreEqual(0f, minCurrent, 1e-4f);
+			Assert.AreEqual(1f, maxCurrent, 1e-4f);
+
+			// Verify both Receiver and PowerUnit arrow parents have identity rotation
+			Transform receiverArrow = GetField<Transform>(receiver, "_arrow");
+			Transform powerArrow = GetField<Transform>(powerUnit, "_arrow");
+			AssertAncestorsIdentityRotation(receiverArrow, "Lab4 Receiver._arrow");
+			AssertAncestorsIdentityRotation(powerArrow, "Lab4 PowerUnit._arrow");
+
+			// 2. Enable Generator (9000 MHz, dB attenuation in [20, 80]), Receiver (gain=1.0), and PowerUnit
+			object freqHandle = GetField<object>(generator, "_frequencyHandle");
+			object dbHandle = GetField<object>(generator, "_DBWeakeningHandle");
+			object scaleHandle = GetField<object>(receiver, "_scaleFactorHandle");
+			object powerHandle = GetField<object>(powerUnit, "_powerHandle");
+			object antennaHandle = GetField<object>(powerUnit, "_rotatableAntenna");
+
+			InvokeMethod(freqHandle, "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(dbHandle, "SetDefaultValue", 60f, 20f, 80f);
+			InvokeMethod(scaleHandle, "SetDefaultValue", 1f, 0f, 2f);
+			SetField(multiplierHandle, "currentState", multiplierStates.IndexOf(1f));
+
+			InvokeMethod(generator, "ToggleEnabling", true);
+			InvokeMethod(receiver, "TogglePower", true);
+			InvokeMethod(receiver, "ToggleZeroSetter", false);
+			InvokeMethod(powerUnit, "ToggleEnabling", true);
+			yield return null;
+			yield return null;
+
+			Assert.AreEqual(60f, GetProperty<float>(receiver, "PowerFactor"), 1.5f, "Lab4 Generator must pass dB weakening value (60 dB) to Receiver.");
+
+			// Verify Generator dB endpoints 20 dB and 80 dB
+			InvokeMethod(dbHandle, "SetDefaultValue", 20f, 20f, 80f);
+			yield return null;
+			Assert.AreEqual(20f, GetProperty<float>(receiver, "PowerFactor"), 1.5f, "Lab4 Generator min dB (20 dB) check.");
+
+			InvokeMethod(dbHandle, "SetDefaultValue", 80f, 20f, 80f);
+			yield return null;
+			Assert.AreEqual(80f, GetProperty<float>(receiver, "PowerFactor"), 1.5f, "Lab4 Generator max dB (80 dB) check.");
+
+			// Restore to 60 dB (U_g = 0.1, U_g^2 = 0.01) so both forward & reversed stay cleanly in (0, 100)
+			InvokeMethod(dbHandle, "SetDefaultValue", 60f, 20f, 80f);
+			yield return null;
+
+			// 3. Verify PowerUnit current sweep I in [0, 1] A changes beta(I) per Lab4Math
+			float thetaInit = GetField<float>(powerUnit, "startPolarizationAngle");
+			Assert.GreaterOrEqual(thetaInit, 110f);
+			Assert.LessOrEqual(thetaInit, 130f);
+
+			float prevBeta = float.NegativeInfinity;
+			foreach (float targetCurrent in new[] { 0f, 0.25f, 0.60f, 1.0f })
+			{
+				InvokeMethod(powerHandle, "SetDefaultValue", targetCurrent, 0f, 1f);
+				yield return null;
+				yield return null;
+
+				float currentAmp = GetField<float>(powerUnit, "_currentPower");
+				float actualBeta = (float)InvokeMethod(powerUnit, "GetPolarizationAngle");
+				double expectedBeta = (double)InvokeStatic(
+					"WaveProject.PhysicsModels.Lab4Math",
+					"CalculatePolarizationAngleDeg",
+					(double)thetaInit, (double)currentAmp);
+
+				Assert.AreEqual((float)expectedBeta, actualBeta, 0.05f, $"Lab4 beta(I) mismatch at I={currentAmp:F3} A.");
+				Assert.Greater(actualBeta, prevBeta, $"Lab4 beta(I) must strictly increase with current I={currentAmp:F3} A.");
+				prevBeta = actualBeta;
+				AssertQuaternionFinite(powerArrow.rotation, $"Lab4 PowerUnit._arrow at I={targetCurrent}");
+			}
+
+			// 4. Verify Receiver multiplier states scale _result by 1 / n_x
+			InvokeMethod(powerHandle, "SetDefaultValue", 0.5f, 0f, 1f);
+			yield return null;
+			float betaAt05 = (float)InvokeMethod(powerUnit, "GetPolarizationAngle");
+			InvokeMethod(antennaHandle, "SetDefaultRotation", betaAt05 + 20f);
+			InvokeMethod(dbHandle, "SetDefaultValue", 40f, 20f, 80f); // U_g = 1.0 -> strong signal (~88 at x1)
+			SetField(multiplierHandle, "currentState", multiplierStates.IndexOf(1f));
+			yield return null;
+			yield return null;
+			float resultX1 = GetField<float>(receiver, "_result");
+
+			SetField(multiplierHandle, "currentState", multiplierStates.IndexOf(10f));
+			yield return null;
+			yield return null;
+			float resultX10 = GetField<float>(receiver, "_result");
+
+			SetField(multiplierHandle, "currentState", multiplierStates.IndexOf(100f));
+			yield return null;
+			yield return null;
+			float resultX100 = GetField<float>(receiver, "_result");
+
+			Assert.Greater(resultX1, 50f);
+			Assert.AreEqual(resultX1 / 10f, resultX10, 0.25f, "Lab4 Receiver x10 multiplier scaling mismatch.");
+			Assert.AreEqual(resultX1 / 100f, resultX100, 0.1f, "Lab4 Receiver x100 multiplier scaling mismatch.");
+
+			// 5. Verify PowerUnit wire-swap input blocking (Open -> Cancel, Open -> ChangeWires) & Forward/Reversed ratio = 10^(gamma/10)
+			Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputController));
+			Component changeWiresUi = GetField<Component>(powerUnit, "_changeWireUiView");
+			Assert.IsNotNull(changeWiresUi);
+
+			// Set 60 dB + x1 so neither forward nor reversed saturates
+			InvokeMethod(dbHandle, "SetDefaultValue", 60f, 20f, 80f);
+			SetField(multiplierHandle, "currentState", multiplierStates.IndexOf(1f));
+			yield return null;
+			yield return null;
+
+			Assert.IsFalse(GetField<bool>(calculator, "reversed"));
+			float forwardResult = GetField<float>(receiver, "_result");
+			float forwardCalc = (float)InvokeMethod(calculator, "CalculateValue", 60f, 9000f);
+			Assert.Greater(forwardResult, 0.1f);
+
+			// Open menu -> UI shown & user input blocked
+			InvokeMethod(powerUnit, "OpenChangeWiresMenu");
+			Assert.IsTrue(changeWiresUi.gameObject.activeSelf, "OpenChangeWiresMenu must activate ChangeWiresUIView.");
+			Assert.IsTrue(GetProperty<bool>(inputController, "IsUserInputBlocked"), "OpenChangeWiresMenu must block user input while modal is open.");
+
+			// Cancel -> UI hidden, input unblocked, reversed unchanged
+			InvokeMethod(powerUnit, "Cancel");
+			Assert.IsFalse(changeWiresUi.gameObject.activeSelf, "Cancel must hide ChangeWiresUIView.");
+			Assert.IsFalse(GetProperty<bool>(inputController, "IsUserInputBlocked"), "Cancel must unblock user input.");
+			Assert.IsFalse(GetField<bool>(calculator, "reversed"), "Cancel must not flip reversed.");
+
+			// Open menu -> Confirm ChangeWires -> UI hidden, input unblocked, reversed toggled to true
+			InvokeMethod(powerUnit, "OpenChangeWiresMenu");
+			Assert.IsTrue(GetProperty<bool>(inputController, "IsUserInputBlocked"));
+			InvokeMethod(powerUnit, "ChangeWires");
+			Assert.IsFalse(changeWiresUi.gameObject.activeSelf, "ChangeWires must hide ChangeWiresUIView.");
+			Assert.IsFalse(GetProperty<bool>(inputController, "IsUserInputBlocked"), "ChangeWires must unblock user input so player does not get stuck.");
+			Assert.IsTrue(GetField<bool>(calculator, "reversed"), "ChangeWires must toggle calculator.reversed.");
+
+			yield return null;
+			yield return null;
+
+			float reversedResult = GetField<float>(receiver, "_result");
+			float reversedCalc = (float)InvokeMethod(calculator, "CalculateValue", 60f, 9000f);
+			float gammaDb = GetProperty<float>(calculator, "FerriteAttenuationDiffDb");
+			double expectedRatio = Math.Pow(10.0, gammaDb / 10.0);
+
+			Assert.AreEqual(expectedRatio, reversedCalc / forwardCalc, expectedRatio * 1e-3,
+				$"Lab4 reversed/forward calculator ratio must equal L_phi^2 = 10^(gamma/10) (gamma={gammaDb:F2} dB).");
+			Assert.AreEqual(expectedRatio, reversedResult / forwardResult, expectedRatio * 5e-3,
+				$"Lab4 reversed/forward Receiver._result ratio must equal L_phi^2 = 10^(gamma/10) (gamma={gammaDb:F2} dB).");
+
+			AssertQuaternionFinite(receiverArrow.rotation, "Lab4 Receiver._arrow");
+			AssertNoCapturedErrors("Lab4_EndToEnd_ExtraHandles_PowerUnitCurrent_WireSwapRatioAndInputBlocking");
+		}
+
+		#endregion
+
+		#region 7. Manual Fallback URL Resolution
+
+		[UnityTest]
+		public IEnumerator ManualFallback_ResolvesToOfficialUrlWhenMissing_AndLocalPathWhenPresent()
+		{
+			// 1. Default StreamingAssets (no manual.pdf present in repo) -> official Yandex Disk URL
+			string defaultResolved = (string)InvokeStaticWithDefaults("WaveProject.Utility.Utils", "ResolveManualUrl");
+			Assert.AreEqual(ExpectedManualFallbackUrl, defaultResolved);
+
+			// 2. WebGL-like HTTP streamingAssetsPath -> must not throw on File.Exists, must return official URL
+			string webglLikeResolved = (string)InvokeStatic(
+				"WaveProject.Utility.Utils",
+				"ResolveManualUrl",
+				"https://cdn.example.com/StreamingAssets");
+			Assert.AreEqual(ExpectedManualFallbackUrl, webglLikeResolved);
+
+			// 3. Existing local manual.pdf in a temporary directory -> returns local path
+			string tempDir = Path.Combine(Path.GetTempPath(), "WaveLabsManualTest_" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(tempDir);
+			try
+			{
+				string missingInTemp = (string)InvokeStatic("WaveProject.Utility.Utils", "ResolveManualUrl", tempDir);
+				Assert.AreEqual(ExpectedManualFallbackUrl, missingInTemp);
+
+				string fakePdf = Path.Combine(tempDir, "manual.pdf");
+				File.WriteAllText(fakePdf, "%PDF-1.4 test");
+
+				string presentInTemp = (string)InvokeStatic("WaveProject.Utility.Utils", "ResolveManualUrl", tempDir);
+				Assert.AreEqual(fakePdf, presentInTemp);
+			}
+			finally
+			{
+				if (Directory.Exists(tempDir))
+				{
+					Directory.Delete(tempDir, recursive: true);
+				}
+			}
+
+			yield return null;
+			AssertNoCapturedErrors("ManualFallback_ResolvesToOfficialUrlWhenMissing_AndLocalPathWhenPresent");
+		}
+
+		#endregion
+	}
+}

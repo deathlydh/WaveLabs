@@ -18,6 +18,8 @@ namespace WaveProject.Interaction
 
 		private Color _currentColor;
 
+		private Tween _moveTween;
+
 		public bool _buttonMode = true;
 
 		public override void CustomUpdate(Vector2 delta)
@@ -71,12 +73,23 @@ namespace WaveProject.Interaction
 
 		public void MoveUp(float moveDuration, TweenCallback callback)
 		{
-			transform.DOMove(_rightPoint.position, moveDuration).SetEase(Ease.InOutExpo).OnComplete(callback);
+			_moveTween?.Kill();
+			_moveTween = transform.DOMove(_rightPoint.position, moveDuration)
+				.SetEase(Ease.InOutExpo)
+				.OnComplete(callback);
 		}
 
 		public void MoveDown(float moveDuration)
 		{
-			transform.DOMove(_basePoint.position, moveDuration).SetEase(Ease.InOutExpo);
+			_moveTween?.Kill();
+			_moveTween = transform.DOMove(_basePoint.position, moveDuration)
+				.SetEase(Ease.InOutExpo);
+		}
+
+		private void OnDestroy()
+		{
+			_moveTween?.Kill();
+			_moveTween = null;
 		}
 	}
 }
