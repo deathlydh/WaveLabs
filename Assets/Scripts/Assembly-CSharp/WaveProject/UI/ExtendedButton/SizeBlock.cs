@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace WaveProject.UI.ExtendedButton
@@ -7,113 +6,62 @@ namespace WaveProject.UI.ExtendedButton
 	[Serializable]
 	public struct SizeBlock : IEquatable<SizeBlock>
 	{
-		public static SizeBlock DefaultSizeBlock;
-
-		public Vector2 NormalSize
+		public static SizeBlock DefaultSizeBlock = new SizeBlock
 		{
-			[CompilerGenerated]
-			readonly get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+			NormalSize = Vector2.one,
+			HighlightedSize = Vector2.one * 1.1f,
+			PressedSize = Vector2.one * 1.2f,
+			SelectedSize = Vector2.one,
+			DisabledSize = Vector2.one,
+			FadeDuration = 0.1f
+		};
 
-		public Vector2 HighlightedSize
-		{
-			[CompilerGenerated]
-			readonly get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public Vector2 NormalSize { get; private set; }
 
-		public Vector2 PressedSize
-		{
-			[CompilerGenerated]
-			readonly get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public Vector2 HighlightedSize { get; private set; }
 
-		public Vector2 SelectedSize
-		{
-			[CompilerGenerated]
-			readonly get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public Vector2 PressedSize { get; private set; }
 
-		public Vector2 DisabledSize
-		{
-			[CompilerGenerated]
-			readonly get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public Vector2 SelectedSize { get; private set; }
 
-		public float FadeDuration
-		{
-			[CompilerGenerated]
-			readonly get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public Vector2 DisabledSize { get; private set; }
 
-		static SizeBlock()
-		{
-		}
+		[field: SerializeField]
+		public float FadeDuration { get; private set; }
 
 		public override bool Equals(object obj)
 		{
-			return default;
+			return obj is SizeBlock other && Equals(other);
 		}
 
 		public bool Equals(SizeBlock other)
 		{
-			return default;
+			return NormalSize.Equals(other.NormalSize)
+				&& HighlightedSize.Equals(other.HighlightedSize)
+				&& PressedSize.Equals(other.PressedSize)
+				&& SelectedSize.Equals(other.SelectedSize)
+				&& DisabledSize.Equals(other.DisabledSize)
+				&& FadeDuration.Equals(other.FadeDuration);
 		}
 
 		public static bool operator ==(SizeBlock point1, SizeBlock point2)
 		{
-			return default;
+			return point1.Equals(point2);
 		}
 
 		public static bool operator !=(SizeBlock point1, SizeBlock point2)
 		{
-			return default;
+			return !point1.Equals(point2);
 		}
 
 		public override int GetHashCode()
 		{
-			return default;
+			return HashCode.Combine(NormalSize, HighlightedSize, PressedSize, SelectedSize, DisabledSize, FadeDuration);
 		}
 	}
 }

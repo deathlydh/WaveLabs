@@ -1,11 +1,8 @@
-using System;
 using System.Collections;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using DG.Tweening;
 using UnityEngine;
 using UnityEngine.UI;
+using WaveProject.Services;
 using WaveProject.UserInput;
 
 namespace WaveProject
@@ -22,10 +19,10 @@ namespace WaveProject
 		private RectTransform _menu;
 
 		[SerializeField]
-		private float _xOpenedPosition;
+		private float _xOpenedPosition = -60f;
 
 		[SerializeField]
-		private float _animationDuration;
+		private float _animationDuration = 1.5f;
 
 		[SerializeField]
 		private Ease _animationEase;
@@ -42,27 +39,51 @@ namespace WaveProject
 
 		private void OnEnable()
 		{
+			_helpButton.onClick.AddListener(ToggleShowMenu);
+			_helpHideMenu.onClick.AddListener(exitButton);
 		}
 
 		private void OnDisable()
 		{
+			_helpButton.onClick.RemoveListener(ToggleShowMenu);
+			_helpHideMenu.onClick.RemoveListener(exitButton);
+		}
+
+		private void OnDestroy()
+		{
+			_animationSequence?.Kill();
 		}
 
 		private IEnumerator Start()
 		{
-			return null;
+			ServiceManager.TryGetService(out _inputController);
+			_xHidedPosition = _menu.transform.localPosition.x;
+			_helpHideMenu.gameObject.SetActive(_opened);
+			yield return null;
 		}
 
 		private void exitButton()
 		{
+			if (_opened)
+			{
+				ToggleShowMenu();
+			}
 		}
 
 		private void ToggleShowMenu()
 		{
-		}
+			if (_inProcess)
+			{
+				return;
+			}
 
-		public HelpUIView()
-		{
+			_inProcess = true;
+			_opened = !_opened;
+			_helpHideMenu.gameObject.SetActive(_opened);
+			_animationSequence?.Kill();
+			_animationSequence = DOTween.Sequence();
+			_animationSequence.Insert(0f, _menu.DOAnchorPosX(_opened ? _xOpenedPosition : _xHidedPosition, _animationDuration).SetEase(_animationEase));
+			_animationSequence.OnKill(() => _inProcess = false);
 		}
 	}
 }

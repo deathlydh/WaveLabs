@@ -1,5 +1,7 @@
+using System.IO;
 using TMPro;
 using UnityEngine;
+using WaveProject.Services;
 using WaveProject.UserInput;
 
 namespace WaveProject.Room
@@ -13,35 +15,59 @@ namespace WaveProject.Room
 
 		private void OnEnable()
 		{
+			if (_boardText != null)
+			{
+				_boardText.onSelect.AddListener(OnTextSelected);
+				_boardText.onDeselect.AddListener(OnTextDeselected);
+			}
 		}
 
 		private void OnDisable()
 		{
+			if (_boardText != null)
+			{
+				_boardText.onSelect.RemoveListener(OnTextSelected);
+				_boardText.onDeselect.RemoveListener(OnTextDeselected);
+			}
 		}
 
 		private void Start()
 		{
+			ServiceManager.TryGetService(out _inputController);
+			LoadText();
 		}
 
 		private void LoadText()
 		{
+			string text = ReadString();
+			if (!string.IsNullOrEmpty(text))
+			{
+				_boardText.text = text;
+			}
 		}
 
 		private void OnTextSelected(string _)
 		{
+			_inputController?.BlockMovement(true);
 		}
 
 		private void OnTextDeselected(string _)
 		{
+			_inputController?.BlockMovement(false);
 		}
 
 		private static string ReadString()
 		{
-			return null;
-		}
+			string path = Path.Combine(Application.streamingAssetsPath, "description.txt");
+			if (!File.Exists(path))
+			{
+				return string.Empty;
+			}
 
-		public BlackboardController()
-		{
+			using (StreamReader reader = new StreamReader(path))
+			{
+				return reader.ReadToEnd();
+			}
 		}
 	}
 }

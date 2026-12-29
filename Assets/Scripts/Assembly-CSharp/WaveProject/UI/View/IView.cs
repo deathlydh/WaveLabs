@@ -1,13 +1,12 @@
 using System;
-using System.Runtime.InteropServices;
 
 namespace WaveProject.UI.View
 {
 	internal interface IView
 	{
-		void Close([Optional] Action callback);
+		void Close(Action callback = null);
 
-		void Open([Optional] Action callback);
+		void Open(Action callback = null);
 
 		void Init();
 	}

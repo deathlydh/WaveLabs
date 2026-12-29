@@ -14,14 +14,18 @@ namespace WaveProject.UI
 
 		public void Start()
 		{
+			_camera = Camera.main;
 		}
 
 		private void Update()
 		{
-		}
+			if (_followPoint == null || _camera == null)
+			{
+				return;
+			}
 
-		public UIWorldFollower()
-		{
+			Vector3 screenPosition = _camera.WorldToScreenPoint(_followPoint.position + _offset);
+			transform.position = new Vector2(screenPosition.x, screenPosition.y);
 		}
 	}
 }

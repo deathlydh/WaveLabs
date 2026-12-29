@@ -5,29 +5,31 @@ public class WireController : MonoBehaviour
 {
 	[Tooltip("Dont remove Notes variable.")]
 	[TextArea]
-	public string Notes;
+	public string Notes = "With the WireBuilder object selected use right click to select position. Have active Gizmos.";
 
 	[Tooltip("Dont remove Notes2 variable.")]
 	[TextArea]
-	public string Notes2;
+	public string Notes2 = "Wire render settings in TubeRender.cs on WireRender object.";
 
 	[Header("SETTINGS")]
 	[Tooltip("Disabling it removes the wire physics, for use as a prop (Only change after clearing).")]
-	public bool usePhysics;
+	public bool usePhysics = true;
 
 	[Tooltip("Distance between segments and position selected with the mouse. Lowering it allows more precision. Increase it when you want to set the end anchor point. Dont go below than 0.01")]
-	public float maxDistanceWithSelectedPos;
+	public float maxDistanceWithSelectedPos = 0.2f;
 
 	[Tooltip("Separation between segments, lower it instance less segments. Dont go below than 0.01")]
-	public float segmentsSeparation;
+	public float segmentsSeparation = 0.2f;
 
 	[Tooltip("Prevents infinite segments from being instantiated in case of an error in the code.")]
-	public int limitMax;
+	public int limitMax = 200;
 
+#pragma warning disable CS0169
 	private int limit;
+#pragma warning restore CS0169
 
 	[Tooltip("A higher value improves the stability of the physics.")]
-	public float segmentsRadius;
+	public float segmentsRadius = 1.5f;
 
 	public float currentDistanceToStartAnchor;
 
@@ -41,7 +43,9 @@ public class WireController : MonoBehaviour
 	[Tooltip("You can delete these references when you are no longer modifying the wire.")]
 	public List<int> undoSegments;
 
+#pragma warning disable CS0169
 	private int undoCount;
+#pragma warning restore CS0169
 
 	[Header("REFERENCES")]
 	public TubeRenderer ropeMesh;
@@ -72,17 +76,39 @@ public class WireController : MonoBehaviour
 
 	private void Update()
 	{
+		if (usePhysics)
+		{
+			RenderWireMesh();
+			DistanceBetweenStartAndEnd();
+		}
 	}
 
 	public void DistanceBetweenStartAndEnd()
 	{
+		if (endAnchorTemp == null || starAnchorTemp == null)
+		{
+			return;
+		}
+
+		currentDistanceToStartAnchor = Vector3.Distance(endAnchorTemp.position, starAnchorTemp.position);
 	}
 
 	public void RenderWireMesh()
 	{
-	}
+		if (segments == null || ropeMesh == null)
+		{
+			return;
+		}
 
-	public WireController()
-	{
+		List<Vector3> positions = new List<Vector3>();
+		foreach (Transform segmentTransform in segments)
+		{
+			if (segmentTransform != null)
+			{
+				positions.Add(segmentTransform.localPosition);
+			}
+		}
+
+		ropeMesh.SetPositions(positions.ToArray());
 	}
 }
