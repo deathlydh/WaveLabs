@@ -1,4 +1,6 @@
 
+using WaveProject.PhysicsModels;
+
 namespace WaveProject.Station.PlateLogic.Plates
 {
 	internal class EmptyPhaseShiftPlate : PhaseShiftPlate
@@ -10,7 +12,7 @@ namespace WaveProject.Station.PlateLogic.Plates
 
 		public override double GetReceiverSignalLevel(float angleInRadians, double variantWavelength)
 		{
-			return default;
+			return Lab3Math.ComputeEmptySignalLevel(angleInRadians);
 		}
 	}
 }

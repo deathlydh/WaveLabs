@@ -1,4 +1,6 @@
 
+using WaveProject.PhysicsModels;
+
 namespace WaveProject.Station.PlateLogic.Plates
 {
 	public abstract class PhaseShiftPlate
@@ -7,17 +9,24 @@ namespace WaveProject.Station.PlateLogic.Plates
 
 		protected readonly float PlateThickness;
 
-		protected const double INTERNAL_WAVEGUIDE_WIDTH = 0.023000000044703484;
+		protected const double INTERNAL_WAVEGUIDE_WIDTH = Lab3Math.WaveguideWidth;
 
-		private const double _SPEED_OF_LIGHT = 300000000.0;
+		private const double _SPEED_OF_LIGHT = Lab3Math.SpeedOfLight;
 
 		protected PhaseShiftPlate(float plateLength, float plateThickness)
 		{
+			PlateLength = plateLength;
+			PlateThickness = plateThickness;
 		}
 
 		public double GetVariantWavelength(double frequency)
 		{
-			return default;
+			if (double.IsNaN(frequency) || double.IsInfinity(frequency) || frequency <= 0.0)
+			{
+				return 0.0;
+			}
+
+			return _SPEED_OF_LIGHT / frequency;
 		}
 
 		public abstract double GetReceiverSignalLevel(float angleInRadians, double variantWavelength);
