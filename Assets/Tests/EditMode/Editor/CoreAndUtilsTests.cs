@@ -436,8 +436,16 @@ namespace WaveProject.Tests.EditMode
 			Assert.AreEqual(100f, data.MaxPower, 1e-5f);
 			Assert.AreEqual(5f, data.PowerStep, 1e-5f);
 			Assert.AreEqual(10f, data.FrequencyStep, 1e-5f);
-			Assert.AreEqual(1f, data.WeakeningStep, 1e-5f);
+			Assert.AreEqual(0.1f, data.WeakeningStep, 1e-5f);
+			Assert.AreEqual(0.12f, data.FineAdjustmentMultiplier, 1e-5f);
 			Assert.AreEqual(2f, data.MaxReceiverScaleFactor, 1e-5f);
+		}
+
+		[Test]
+		public void Utils_HasNoManualUrlMembers()
+		{
+			Assert.IsNull(typeof(Utils).GetField("DefaultManualUrl"));
+			Assert.IsNull(typeof(Utils).GetMethod("ResolveManualUrl"));
 		}
 
 		[Test]

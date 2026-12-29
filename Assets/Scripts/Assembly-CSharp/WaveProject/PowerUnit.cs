@@ -44,6 +44,9 @@ namespace WaveProject
 		[SerializeField]
 		private TMP_Text _powerText;
 
+		[SerializeField]
+		private TMP_Text _rotationText;
+
 		[Space]
 		[SerializeField]
 		private float _arrowAngleRange = 70f;
@@ -134,6 +137,8 @@ namespace WaveProject
 				_rotatableAntenna.SetDefaultRotation(UnityEngine.Random.Range(-90, 90));
 			}
 
+			UpdateRotationText();
+
 			if (_wireChanger != null)
 			{
 				_wireChanger.Init();
@@ -211,6 +216,25 @@ namespace WaveProject
 			{
 				_powerText.text = $"{_currentPower:0.00}";
 			}
+
+			UpdateRotationText();
+		}
+
+		private void UpdateRotationText()
+		{
+			if (_rotationText == null)
+			{
+				return;
+			}
+
+			float normalized = Mathf.Repeat(GetRotation(), 360f);
+			float rounded = MathF.Round(normalized);
+			if (rounded == 0f || rounded >= 360f)
+			{
+				rounded = 0f;
+			}
+
+			_rotationText.text = $"{rounded}";
 		}
 
 		public void ToggleEnabling(bool value)

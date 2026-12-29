@@ -1058,6 +1058,51 @@ namespace WaveProject.Tests.EditMode
 		}
 
 		[Test]
+		public void PowerUnit_RotationText_UpdatesLiveDegreesNormalizesZeroAnd360AndIsNullSafe()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+
+			// Null-safety when _rotationText is unassigned
+			SetField(rig.PowerUnit, "_rotationText", null);
+			Assert.DoesNotThrow(() =>
+			{
+				RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+				rig.PowerUnit.Update();
+			});
+
+			// Bind live rotation display TMP_Text (P5)
+			TextMeshProUGUI rotText = CreateTrackedGameObject("Lab4RotationText").AddComponent<TextMeshProUGUI>();
+			rotText.text = "100";
+			SetField(rig.PowerUnit, "_rotationText", rotText);
+
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+			Assert.IsTrue(int.TryParse(rotText.text, out int initDeg), $"Init should populate integer degrees, got '{rotText.text}'");
+			Assert.GreaterOrEqual(initDeg, 0);
+			Assert.Less(initDeg, 360);
+
+			(float inputDeg, string expectedText)[] cases =
+			{
+				(0f, "0"),
+				(45f, "45"),
+				(180f, "180"),
+				(270f, "270"),
+				(-90f, "270"),
+				(359.4f, "359"),
+				(359.6f, "0"),
+				(360f, "0"),
+				(-0.01f, "0")
+			};
+
+			foreach (var tc in cases)
+			{
+				InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", tc.inputDeg);
+				rig.PowerUnit.Update();
+				Assert.AreEqual(tc.expectedText, rotText.text, $"_rotationText mismatch for input angle {tc.inputDeg} deg");
+				Assert.IsFalse(rotText.text.StartsWith("-", StringComparison.Ordinal), "_rotationText must never display negative zero");
+			}
+		}
+
+		[Test]
 		public void PowerUnit_GetRotation_And_ArrowLocalRotation_AreInvariantToRotatedParents()
 		{
 			Lab4PowerRig rig = CreateLab4PowerRig();

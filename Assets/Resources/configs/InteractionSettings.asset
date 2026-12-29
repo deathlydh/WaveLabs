@@ -11,8 +11,9 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: bb1e7c46d7cc8fa7bbb4afb0615b8669, type: 3}
   m_Name: InteractionSettings
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   <Sensitivity>k__BackingField: 0.015
+  <FineAdjustmentMultiplier>k__BackingField: 0.12
   <FovMinValue>k__BackingField: 20
   <FovDefaultValue>k__BackingField: 60
   <FovChangingSpeed>k__BackingField: 25
@@ -21,7 +22,7 @@ MonoBehaviour:
   <MaxPower>k__BackingField: 100
   <PowerStep>k__BackingField: 5
   <FrequencyStep>k__BackingField: 10
-  <WeakeningStep>k__BackingField: 1
+  <WeakeningStep>k__BackingField: 0.1
   <MaxReceiverScaleFactor>k__BackingField: 2
   <MaxReceiverMultiplierFactor>k__BackingField: 100
   <MinZeroOffsetFactor>k__BackingField: 0

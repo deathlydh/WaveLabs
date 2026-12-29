@@ -18,9 +18,9 @@ namespace WaveProject.Interaction
 			TotalDeltaDistance = GetRotation();
 		}
 
-		protected override void UpdateDeltaDistance(Vector2 delta)
+		protected override void UpdateDeltaDistance(Vector2 delta, bool fineAdjustment)
 		{
-			TotalDeltaDistance = Mathf.Repeat(TotalDeltaDistance + (InputAxis == InputAxis.Horizontal ? delta.x : delta.y), 360f);
+			TotalDeltaDistance = Mathf.Repeat(TotalDeltaDistance + GetScaledAxisDelta(delta, fineAdjustment), 360f);
 		}
 
 		public float GetRotation()

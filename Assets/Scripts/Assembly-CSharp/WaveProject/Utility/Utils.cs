@@ -1,42 +1,10 @@
 using System;
-using System.IO;
 using UnityEngine;
 
 namespace WaveProject.Utility
 {
 	public static class Utils
 	{
-		public const string DefaultManualUrl = "https://disk.yandex.ru/i/9ZImFJTUBJf56Q";
-
-		public static string ResolveManualUrl(string streamingAssetsPath = null)
-		{
-#if UNITY_WEBGL && !UNITY_EDITOR
-			return DefaultManualUrl;
-#else
-			string basePath = string.IsNullOrEmpty(streamingAssetsPath)
-				? Application.streamingAssetsPath
-				: streamingAssetsPath;
-
-			if (!string.IsNullOrEmpty(basePath) && !basePath.Contains("://"))
-			{
-				try
-				{
-					string localManualPath = Path.Combine(basePath, "manual.pdf");
-					if (File.Exists(localManualPath))
-					{
-						return localManualPath;
-					}
-				}
-				catch (Exception)
-				{
-					// Fall back to online manual URL if local filesystem probing is unavailable.
-				}
-			}
-
-			return DefaultManualUrl;
-#endif
-		}
-
 		public static float Remap(float val, float in1, float in2, float out1, float out2)
 		{
 			return (val - in1) * (out2 - out1) / (in2 - in1) + out1;

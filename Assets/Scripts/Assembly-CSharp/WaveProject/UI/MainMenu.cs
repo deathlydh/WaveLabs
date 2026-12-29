@@ -7,7 +7,6 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using WaveProject.Services;
 using WaveProject.UserInput;
-using WaveProject.Utility;
 
 namespace WaveProject.UI
 {
@@ -26,26 +25,15 @@ namespace WaveProject.UI
 		private TMP_Dropdown _fullscreenModeDropdown;
 
 		[SerializeField]
-		private Button _manualButton;
-
-		[SerializeField]
 		private Button _exitButton;
 
 		private InputController _inputController;
-
-		private string _manualPath;
-
-		private void Awake()
-		{
-			_manualPath = Utils.ResolveManualUrl();
-		}
 
 		private void OnEnable()
 		{
 			_qualityDropdown.onValueChanged.AddListener(SetQualityLevel);
 			_resolutionDropdown.onValueChanged.AddListener(SetResolution);
 			_fullscreenModeDropdown.onValueChanged.AddListener(SetFullscreenMode);
-			_manualButton.onClick.AddListener(OpenManual);
 			_exitButton.onClick.AddListener(Application.Quit);
 		}
 
@@ -54,7 +42,6 @@ namespace WaveProject.UI
 			_qualityDropdown.onValueChanged.RemoveListener(SetQualityLevel);
 			_resolutionDropdown.onValueChanged.RemoveListener(SetResolution);
 			_fullscreenModeDropdown.onValueChanged.RemoveListener(SetFullscreenMode);
-			_manualButton.onClick.RemoveListener(OpenManual);
 			_exitButton.onClick.RemoveListener(Application.Quit);
 		}
 
@@ -131,12 +118,6 @@ namespace WaveProject.UI
 		private void SetFullscreenMode(int value)
 		{
 			Screen.fullScreenMode = value == 0 ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
-		}
-
-		private void OpenManual()
-		{
-			_manualPath = Utils.ResolveManualUrl();
-			Application.OpenURL(_manualPath);
 		}
 
 		public void LoadLevel(int levelId)

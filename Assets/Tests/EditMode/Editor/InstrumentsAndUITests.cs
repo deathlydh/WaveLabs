@@ -984,36 +984,97 @@ namespace WaveProject.Tests.EditMode
 		}
 
 		[Test]
-		public void Generator_ExtraHandlesMode_PassesDBWeakeningIn20To80Range()
+		public void Generator_ExtraHandlesMode_PassesDBWeakeningIn20To80RangeWithTenthDbPrecision()
 		{
 			GeneratorRig rig = CreateGeneratorRig(withExtraHandles: true, defaultFrequency: 9000f);
 			RunAllowingEditModeMaterialLog(() => rig.Generator.Init(useExtraHandles: true));
 
-			// Disabled initially -> sends 0 dB and 0 Hz
+			// Disabled initially -> sends 0 dB and 0 Hz, displays "0.0"
 			InvokeMethod(rig.Generator, "Update");
 			Assert.AreEqual(0f, rig.ReceiverRig.Receiver.Frequency, 1e-5f);
 			Assert.AreEqual(0f, rig.ReceiverRig.Receiver.PowerFactor, 1e-5f);
-			Assert.AreEqual("0", rig.DBWeakeningText.text);
+			Assert.AreEqual("0.0", rig.DBWeakeningText.text);
 
-			// Enable -> initialized to InteractionSettings.MIN_WEAKENING (20 dB)
+			// Enable -> initialized to InteractionSettings.MIN_WEAKENING (20.0 dB)
 			RunAllowingEditModeMaterialLog(() => rig.Generator.ToggleEnabling(true));
 			InvokeMethod(rig.Generator, "Update");
 			Assert.AreEqual(20f, rig.ReceiverRig.Receiver.PowerFactor, 1e-3f);
-			Assert.AreEqual("20", rig.DBWeakeningText.text);
+			Assert.AreEqual("20.0", rig.DBWeakeningText.text);
 
-			// Midpoint & rounding to 1 dB step (43.4 -> 43 dB)
-			SetRotateHandleValue(rig.DBWeakeningHandle, 43.4f, 20f, 80f);
+			// P4 tenths rounding (WeakeningStep = 0.1 dB): 43.44 -> 43.4, 43.46 -> 43.5
+			SetRotateHandleValue(rig.DBWeakeningHandle, 43.44f, 20f, 80f);
 			InvokeMethod(rig.Generator, "Update");
-			Assert.AreEqual(43f, rig.ReceiverRig.Receiver.PowerFactor, 1e-3f);
-			Assert.AreEqual("43", rig.DBWeakeningText.text);
+			Assert.AreEqual(43.4f, rig.ReceiverRig.Receiver.PowerFactor, 1e-3f);
+			Assert.AreEqual("43.4", rig.DBWeakeningText.text);
 
-			// Upper bound 80 dB
+			SetRotateHandleValue(rig.DBWeakeningHandle, 43.46f, 20f, 80f);
+			InvokeMethod(rig.Generator, "Update");
+			Assert.AreEqual(43.5f, rig.ReceiverRig.Receiver.PowerFactor, 1e-3f);
+			Assert.AreEqual("43.5", rig.DBWeakeningText.text);
+
+			// Upper bound 80.0 dB
 			SetRotateHandleValue(rig.DBWeakeningHandle, 80f, 20f, 80f);
 			InvokeMethod(rig.Generator, "Update");
 			Assert.AreEqual(80f, rig.ReceiverRig.Receiver.PowerFactor, 1e-3f);
-			Assert.AreEqual("80", rig.DBWeakeningText.text);
+			Assert.AreEqual("80.0", rig.DBWeakeningText.text);
 
 			DestroyInstantiatedRendererMaterials(rig.PowerLamp, rig.ReceiverRig.PowerLamp, rig.ReceiverRig.ZeroLamp);
+		}
+
+		[Test]
+		public void DirectionInteractable_ShiftFineAdjustment_ScalesDeltaAcrossRotateInfiniteAndMove()
+		{
+			float expectedFineScale = InteractionSettings.Data.FineAdjustmentMultiplier;
+			Assert.Greater(expectedFineScale, 0.01f);
+			Assert.Less(expectedFineScale, 0.5f);
+
+			// 1. RotateInteractable (e.g., 20..80 dB knob)
+			Component rotateHandle = CreateRotateHandle("FineRotateHandle");
+			SetField(rotateHandle, "<InputAxis>k__BackingField", InputAxis.Horizontal);
+			SetField(rotateHandle, "<ExitAxis>k__BackingField", Vector3.right);
+			InvokeMethod(rotateHandle, "Init");
+			SetRotateHandleValue(rotateHandle, 40f, 20f, 80f);
+
+			Assert.AreEqual(1f, (float)InvokeMethod(rotateHandle, "GetPrecisionScale", false), 1e-5f);
+			Assert.AreEqual(expectedFineScale, (float)InvokeMethod(rotateHandle, "GetPrecisionScale", true), 1e-5f);
+
+			float startTotal = GetField<float>(rotateHandle, "TotalDeltaDistance");
+			InvokeMethod(rotateHandle, "UpdateDeltaDistance", new Vector2(10f, 0f), false);
+			float normalAdvance = GetField<float>(rotateHandle, "TotalDeltaDistance") - startTotal;
+			Assert.AreEqual(10f, normalAdvance, 1e-4f);
+
+			SetRotateHandleValue(rotateHandle, 40f, 20f, 80f);
+			float fineStart = GetField<float>(rotateHandle, "TotalDeltaDistance");
+			InvokeMethod(rotateHandle, "UpdateDeltaDistance", new Vector2(10f, 0f), true);
+			float fineAdvance = GetField<float>(rotateHandle, "TotalDeltaDistance") - fineStart;
+			Assert.AreEqual(10f * expectedFineScale, fineAdvance, 1e-4f);
+
+			// 2. InfiniteRotateInteractable (horn 0..360 deg)
+			Component hornHandle = CreateInfiniteRotateHandle("FineHornHandle", Vector3.forward, InputAxis.Vertical);
+			InvokeMethod(hornHandle, "Init");
+			InvokeMethod(hornHandle, "SetDefaultRotation", 100f);
+
+			InvokeMethod(hornHandle, "UpdateDeltaDistance", new Vector2(0f, 10f), false);
+			Assert.AreEqual(110f, GetField<float>(hornHandle, "TotalDeltaDistance"), 1e-3f);
+
+			InvokeMethod(hornHandle, "SetDefaultRotation", 100f);
+			InvokeMethod(hornHandle, "UpdateDeltaDistance", new Vector2(0f, 10f), true);
+			Assert.AreEqual(100f + 10f * expectedFineScale, GetField<float>(hornHandle, "TotalDeltaDistance"), 1e-3f);
+
+			// 3. MoveBetweenPointsInteractable: preserves precisionModifier > 1 (e.g. 30 for carriages), falls back to FineAdjustmentMultiplier when <= 1
+			GameObject moveGo = CreateTrackedGameObject("FineMoveHandle");
+			moveGo.AddComponent<BoxCollider>();
+			Outline moveOutline = moveGo.AddComponent<Outline>();
+			MoveBetweenPointsInteractable moveHandle = moveGo.AddComponent<MoveBetweenPointsInteractable>();
+			SetField(moveHandle, "<Outline>k__BackingField", moveOutline);
+			moveHandle.Init();
+
+			moveHandle.precisionModifier = 30f;
+			Assert.AreEqual(1f, moveHandle.GetPrecisionScale(false), 1e-5f);
+			Assert.AreEqual(1f / 30f, moveHandle.GetPrecisionScale(true), 1e-5f);
+
+			moveHandle.precisionModifier = 1f;
+			Assert.AreEqual(expectedFineScale, moveHandle.GetPrecisionScale(true), 1e-5f);
 		}
 
 		[Test]

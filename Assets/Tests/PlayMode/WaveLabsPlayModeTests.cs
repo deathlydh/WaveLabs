@@ -17,8 +17,6 @@ namespace WaveProject.Tests.PlayMode
 	[TestFixture]
 	public class WaveLabsPlayModeTests
 	{
-		private const string ExpectedManualFallbackUrl = "https://disk.yandex.ru/i/9ZImFJTUBJf56Q";
-
 		private static readonly string[] AllScenes =
 		{
 			"MainMenu",
@@ -369,12 +367,8 @@ namespace WaveProject.Tests.PlayMode
 		{
 			yield return LoadSceneAndTick("MainMenu", 10);
 
-			object mainMenu = FindSingleRuntimeObject("WaveProject.UI.MainMenu");
-			string manualPath = GetField<string>(mainMenu, "_manualPath");
-			Assert.AreEqual(
-				ExpectedManualFallbackUrl,
-				manualPath,
-				"MainMenu._manualPath should fall back to the official Yandex Disk URL when StreamingAssets/manual.pdf is absent.");
+			FindSingleRuntimeObject("WaveProject.UI.MainMenu");
+			AssertNoManualButtonsOrTexts("MainMenu");
 
 			AssertNoCapturedErrors("Scene_MainMenu_LoadsAndTicksWithoutErrors");
 		}
@@ -435,17 +429,37 @@ namespace WaveProject.Tests.PlayMode
 			FindSingleRuntimeObject("WaveProject.EntryPoint");
 			FindSingleRuntimeObject("WaveProject.Station.Generator");
 			FindSingleRuntimeObject("WaveProject.Station.Receiver");
-			object menuUiView = FindSingleRuntimeObject("WaveProject.UI.MenuUIView", includeInactive: true);
-			string manualPath = GetField<string>(menuUiView, "_manualPath");
-			Assert.AreEqual(
-				ExpectedManualFallbackUrl,
-				manualPath,
-				$"{sceneName}: MenuUIView._manualPath should fall back to Yandex Disk URL when local manual.pdf is absent.");
+			FindSingleRuntimeObject("WaveProject.UI.MenuUIView", includeInactive: true);
+			AssertNoManualButtonsOrTexts(sceneName);
 
 			Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputService), $"{sceneName}: InputController service missing.");
 			Assert.IsNotNull(inputService);
 			Assert.IsTrue(TryGetService("WaveProject.Services.RoutineService", out object routineService), $"{sceneName}: RoutineService missing.");
 			Assert.IsNotNull(routineService);
+		}
+
+		private static void AssertNoManualButtonsOrTexts(string sceneName)
+		{
+			foreach (Transform t in UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+			{
+				Assert.IsFalse(
+					t.name.IndexOf("ManualButton", StringComparison.OrdinalIgnoreCase) >= 0,
+					$"{sceneName}: ManualButton '{t.name}' must be removed (P2).");
+			}
+
+			foreach (TMP_Text tmp in UnityEngine.Object.FindObjectsByType<TMP_Text>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+			{
+				if (string.IsNullOrEmpty(tmp.text))
+				{
+					continue;
+				}
+
+				Assert.IsFalse(
+					tmp.text.IndexOf("методич", StringComparison.OrdinalIgnoreCase) >= 0 ||
+					tmp.text.IndexOf("manual.pdf", StringComparison.OrdinalIgnoreCase) >= 0 ||
+					tmp.text.IndexOf("disk.yandex", StringComparison.OrdinalIgnoreCase) >= 0,
+					$"{sceneName}: TMP_Text '{tmp.name}' still contains forbidden manual text '{tmp.text}' (P2).");
+			}
 		}
 
 		#endregion
@@ -1240,46 +1254,143 @@ namespace WaveProject.Tests.PlayMode
 
 		#endregion
 
-		#region 7. Manual Fallback URL Resolution
+		#region 7. Teacher Fixes P1-P5 & Collider Hygiene Verification
 
 		[UnityTest]
-		public IEnumerator ManualFallback_ResolvesToOfficialUrlWhenMissing_AndLocalPathWhenPresent()
+		public IEnumerator P1_AllFourLabs_ReceiverHasNoKhzText_AndDisplayIsCentered()
 		{
-			// 1. Default StreamingAssets (no manual.pdf present in repo) -> official Yandex Disk URL
-			string defaultResolved = (string)InvokeStaticWithDefaults("WaveProject.Utility.Utils", "ResolveManualUrl");
-			Assert.AreEqual(ExpectedManualFallbackUrl, defaultResolved);
-
-			// 2. WebGL-like HTTP streamingAssetsPath -> must not throw on File.Exists, must return official URL
-			string webglLikeResolved = (string)InvokeStatic(
-				"WaveProject.Utility.Utils",
-				"ResolveManualUrl",
-				"https://cdn.example.com/StreamingAssets");
-			Assert.AreEqual(ExpectedManualFallbackUrl, webglLikeResolved);
-
-			// 3. Existing local manual.pdf in a temporary directory -> returns local path
-			string tempDir = Path.Combine(Path.GetTempPath(), "WaveLabsManualTest_" + Guid.NewGuid().ToString("N"));
-			Directory.CreateDirectory(tempDir);
-			try
+			foreach (string sceneName in new[] { "Lab1", "Lab2", "Lab3", "Lab4" })
 			{
-				string missingInTemp = (string)InvokeStatic("WaveProject.Utility.Utils", "ResolveManualUrl", tempDir);
-				Assert.AreEqual(ExpectedManualFallbackUrl, missingInTemp);
+				yield return LoadSceneAndTick(sceneName, 5);
 
-				string fakePdf = Path.Combine(tempDir, "manual.pdf");
-				File.WriteAllText(fakePdf, "%PDF-1.4 test");
+				Component receiver = (Component)FindSingleRuntimeObject("WaveProject.Station.Receiver");
+				Transform khzChild = receiver.transform.Find("KHZ_Text");
+				Assert.IsTrue(khzChild == null || !khzChild.gameObject.activeInHierarchy,
+					$"{sceneName}: Receiver/KHZ_Text must be removed or inactive (P1).");
 
-				string presentInTemp = (string)InvokeStatic("WaveProject.Utility.Utils", "ResolveManualUrl", tempDir);
-				Assert.AreEqual(fakePdf, presentInTemp);
-			}
-			finally
-			{
-				if (Directory.Exists(tempDir))
+				foreach (TMP_Text tmp in receiver.GetComponentsInChildren<TMP_Text>(true))
 				{
-					Directory.Delete(tempDir, recursive: true);
+					if (!tmp.gameObject.activeInHierarchy || string.IsNullOrEmpty(tmp.text))
+					{
+						continue;
+					}
+
+					Assert.IsFalse(
+						tmp.text.IndexOf("khz", StringComparison.OrdinalIgnoreCase) >= 0,
+						$"{sceneName}: Active Receiver TMP_Text '{tmp.name}' still displays '{tmp.text}' (P1).");
+				}
+
+				TMP_Text displayText = GetField<TMP_Text>(receiver, "_text");
+				Assert.IsNotNull(displayText, $"{sceneName}: Receiver._text must be assigned.");
+				Assert.AreEqual(TextAlignmentOptions.Center, displayText.alignment, $"{sceneName}: Receiver._text must be centered.");
+				Assert.AreEqual(-0.01677f, displayText.transform.parent.localPosition.z, 0.005f,
+					$"{sceneName}: Receiver display parent must be centered horizontally in the dark display bezel.");
+			}
+
+			AssertNoCapturedErrors("P1_AllFourLabs_ReceiverHasNoKhzText_AndDisplayIsCentered");
+		}
+
+		[UnityTest]
+		public IEnumerator P2_AllFiveScenes_HaveNoManualButtonsTextsOrRemovedCodeMembers()
+		{
+			Type utilsType = GetRuntimeType("WaveProject.Utility.Utils");
+			Type mainMenuType = GetRuntimeType("WaveProject.UI.MainMenu");
+			Type menuViewType = GetRuntimeType("WaveProject.UI.MenuUIView");
+
+			Assert.IsNull(utilsType.GetField("DefaultManualUrl", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
+			Assert.IsNull(utilsType.GetMethod("ResolveManualUrl", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
+			Assert.IsNull(mainMenuType.GetField("_manualButton", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
+			Assert.IsNull(mainMenuType.GetMethod("OpenManual", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
+			Assert.IsNull(menuViewType.GetField("_manualButton", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
+			Assert.IsNull(menuViewType.GetMethod("OpenManual", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
+
+			foreach (string sceneName in AllScenes)
+			{
+				yield return LoadSceneAndTick(sceneName, 5);
+				AssertNoManualButtonsOrTexts(sceneName);
+			}
+
+			AssertNoCapturedErrors("P2_AllFiveScenes_HaveNoManualButtonsTextsOrRemovedCodeMembers");
+		}
+
+		[UnityTest]
+		public IEnumerator P3_P4_P5_Lab4_AmmeterScale_TenthDbGenerator_LiveHornDegrees_AndColliderHygiene()
+		{
+			yield return LoadSceneAndTick("Lab4", 5);
+
+			// P3: Calibrated ammeter scale Quad exists under ElectricGenerator behind Arrow
+			Component powerUnit = (Component)FindSingleRuntimeObject("WaveProject.PowerUnit");
+			Transform ammeterScale = powerUnit.transform.Find("AmmeterScale");
+			Assert.IsNotNull(ammeterScale, "Lab4: PowerUnit must contain calibrated AmmeterScale child (P3).");
+			MeshRenderer scaleRenderer = ammeterScale.GetComponent<MeshRenderer>();
+			Assert.IsNotNull(scaleRenderer);
+			Assert.IsNotNull(scaleRenderer.sharedMaterial);
+			Assert.IsNotNull(scaleRenderer.sharedMaterial.GetTexture("_BaseMap"), "Lab4: AmmeterScale material must reference PowerUnit_AmmeterScale texture.");
+			Assert.IsNull(ammeterScale.GetComponent<Collider>(), "Lab4: AmmeterScale must not have a Collider.");
+
+			// P4: WeakeningStep = 0.1 and Generator displays tenths of dB (e.g. 40.3, 80.0)
+			Type settingsType = GetRuntimeType("WaveProject.Configs.InteractionSettings");
+			object settingsData = settingsType.GetProperty("Data", BindingFlags.Static | BindingFlags.Public).GetValue(null);
+			Assert.IsNotNull(settingsData);
+			Assert.AreEqual(0.1f, GetProperty<float>(settingsData, "WeakeningStep"), 1e-4f, "WeakeningStep must be 0.1 dB (P4).");
+
+			object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			object dbHandle = GetField<object>(generator, "_DBWeakeningHandle");
+			TMP_Text dbText = GetField<TMP_Text>(generator, "_textDBWeakening");
+			Assert.IsNotNull(dbText);
+
+			// OFF -> "0.0"
+			yield return null;
+			Assert.AreEqual("0.0", dbText.text);
+
+			InvokeMethod(generator, "ToggleEnabling", true);
+			foreach (var sample in new[] { (20.0f, "20.0"), (40.3f, "40.3"), (57.8f, "57.8"), (80.0f, "80.0") })
+			{
+				InvokeMethod(dbHandle, "SetDefaultValue", sample.Item1, 20f, 80f);
+				yield return null;
+				yield return null;
+				Assert.AreEqual(sample.Item1, GetProperty<float>(receiver, "PowerFactor"), 0.05f, $"Lab4 Generator PowerFactor mismatch at {sample.Item1} dB.");
+				Assert.AreEqual(sample.Item2, dbText.text, $"Lab4 Generator _textDBWeakening mismatch at {sample.Item1} dB.");
+			}
+
+			// Verify HelpUIView mentions Shift fine adjustment
+			Component helpView = (Component)FindSingleRuntimeObject("WaveProject.HelpUIView", includeInactive: true);
+			TMP_Text helpBody = helpView.transform.Find("Text (TMP)")?.GetComponent<TMP_Text>();
+			Assert.IsNotNull(helpBody);
+			Assert.IsTrue(helpBody.text.IndexOf("Shift", StringComparison.OrdinalIgnoreCase) >= 0, "Lab4 HelpUIView must document Shift fine adjustment (P4).");
+
+			// P5: RotateChecker _rotationText updates live with horn rotation (0, 45, 180, 270, 359.6 -> 0) and never sticks at 100
+			TMP_Text rotText = GetField<TMP_Text>(powerUnit, "_rotationText");
+			Assert.IsNotNull(rotText, "Lab4: PowerUnit._rotationText must be bound to RotateChecker/Text/Text (TMP) (P5).");
+			object antenna = GetField<object>(powerUnit, "_rotatableAntenna");
+
+			foreach (var degSample in new[] { (0f, "0"), (45f, "45"), (180f, "180"), (270f, "270"), (359.6f, "0") })
+			{
+				InvokeMethod(antenna, "SetDefaultRotation", degSample.Item1);
+				yield return null;
+				yield return null;
+				Assert.AreEqual(degSample.Item2, rotText.text, $"Lab4 RotateChecker text mismatch at {degSample.Item1} deg (P5).");
+			}
+
+			// Bonus collider hygiene: Lab4 unused PowerHandler collider disabled, and no layer-6 Marker without ISelectable
+			Component genComp = (Component)generator;
+			Transform powerHandler = genComp.transform.Find("Model/Generator/PowerHandler");
+			Assert.IsNotNull(powerHandler);
+			Collider phCol = powerHandler.GetComponent<Collider>();
+			Assert.IsTrue(phCol == null || !phCol.enabled, "Lab4: Unused Generator PowerHandler collider must be disabled.");
+
+			Type selectableType = GetRuntimeType("WaveProject.Interaction.ISelectable");
+			foreach (Collider col in UnityEngine.Object.FindObjectsByType<Collider>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+			{
+				if (col.gameObject.layer == 6 && col.name.IndexOf("Marker", StringComparison.OrdinalIgnoreCase) >= 0)
+				{
+					Assert.IsNotNull(col.GetComponent(selectableType),
+						$"Lab4: Decorative Marker '{col.name}' without ISelectable must not be on layer 6.");
 				}
 			}
 
-			yield return null;
-			AssertNoCapturedErrors("ManualFallback_ResolvesToOfficialUrlWhenMissing_AndLocalPathWhenPresent");
+			AssertNoCapturedErrors("P3_P4_P5_Lab4_AmmeterScale_TenthDbGenerator_LiveHornDegrees_AndColliderHygiene");
 		}
 
 		#endregion

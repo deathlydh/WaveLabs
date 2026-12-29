@@ -27,16 +27,24 @@ namespace WaveProject.Interaction
 			TotalDeltaDistance = defaultValue / Sensitivity;
 		}
 
+		public override float GetPrecisionScale(bool fineAdjustment)
+		{
+			if (!fineAdjustment)
+			{
+				return 1f;
+			}
+
+			if (precisionModifier > 1f)
+			{
+				return 1f / precisionModifier;
+			}
+
+			return base.GetPrecisionScale(true);
+		}
+
 		public override void CustomUpdate(Vector2 delta)
 		{
-			if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
-			{
-				UpdateDeltaDistance(delta / precisionModifier);
-			}
-			else
-			{
-				UpdateDeltaDistance(delta);
-			}
+			UpdateDeltaDistance(delta);
 
 			float time = TotalDeltaDistance * Sensitivity;
 			SetPosition(time);

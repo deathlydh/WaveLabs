@@ -23,6 +23,10 @@ namespace WaveProject.Configs
 		[field: SerializeField]
 		public float Sensitivity { get; private set; } = 0.005f;
 
+		[field: Range(0.01f, 1f)]
+		[field: SerializeField]
+		public float FineAdjustmentMultiplier { get; private set; } = 0.12f;
+
 		[field: Header("Camera Fov")]
 		[field: SerializeField]
 		public float FovMinValue { get; private set; } = 20f;
@@ -54,7 +58,7 @@ namespace WaveProject.Configs
 
 		[field: Min(0.01f)]
 		[field: SerializeField]
-		public float WeakeningStep { get; private set; } = 1f;
+		public float WeakeningStep { get; private set; } = 0.1f;
 
 		[field: Header("Receiver")]
 		[field: SerializeField]

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using TMPro;
 using UnityEngine;
 using WaveProject.Configs;
@@ -211,7 +212,11 @@ namespace WaveProject.Station
 
 			if (DBhandleIsActive)
 			{
-				_textDBWeakening.text = $"{MathF.Round(_currentDBWeakening)}";
+				if (_textDBWeakening != null)
+				{
+					_textDBWeakening.text = _currentDBWeakening.ToString("0.0", CultureInfo.InvariantCulture);
+				}
+
 				// Lab 4 (useExtraHandles == true): passes n_г in [20, 80] dB (0 when generator off).
 				// Lab4Calculation converts dB to U_г = 10^((40 - n_г) / 20) per docs/MATH_MODELS.md.
 				_receiver.SendPowerFactor(_currentDBWeakening);
