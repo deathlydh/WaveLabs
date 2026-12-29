@@ -37,6 +37,25 @@ namespace WaveProject
 
 		private Sequence _animationSequence;
 
+		public bool IsOpened => _opened;
+
+		public void CloseIfOpen()
+		{
+			if (!_opened)
+			{
+				return;
+			}
+
+			if (_inProcess)
+			{
+				_animationSequence?.Kill();
+				_animationSequence = null;
+				_inProcess = false;
+			}
+
+			ToggleShowMenu();
+		}
+
 		private void OnEnable()
 		{
 			_helpButton.onClick.AddListener(ToggleShowMenu);

@@ -23,6 +23,12 @@ namespace WaveProject
 		[SerializeField]
 		private Button _cancelChangeButton;
 
+		[SerializeField]
+		private UnityEngine.UI.Image _modeBadgeBackground = null;
+
+		[SerializeField]
+		private TextMeshProUGUI _modeBadgeText = null;
+
 		public TextMeshProUGUI TitleText => _titleText;
 
 		public void Init(Action changeWires, Action cancel)
@@ -47,6 +53,17 @@ namespace WaveProject
 			if (_titleText != null)
 			{
 				_titleText.text = isReversed ? ReversedTitle : ForwardTitle;
+			}
+
+			if (_modeBadgeText != null)
+			{
+				_modeBadgeText.text = isReversed ? "ОБРАТНОЕ ВКЛЮЧЕНИЕ" : "ПРЯМОЕ ВКЛЮЧЕНИЕ";
+				_modeBadgeText.color = isReversed ? UI.LabUITheme.Amber : UI.LabUITheme.SuccessGreen;
+			}
+
+			if (_modeBadgeBackground != null)
+			{
+				_modeBadgeBackground.color = isReversed ? UI.LabUITheme.AmberSoftBg : UI.LabUITheme.SuccessSoftBg;
 			}
 		}
 

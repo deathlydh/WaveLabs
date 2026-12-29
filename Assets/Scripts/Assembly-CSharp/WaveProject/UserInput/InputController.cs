@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -34,6 +35,12 @@ namespace WaveProject.UserInput
 		public bool IsUserInputBlocked => _explicitUserInputBlocked || _blockingOverlays.Count > 0;
 
 		public bool HasBlockingOverlays => _blockingOverlays.Count > 0;
+
+		public ISelectable CurrentHoveredSelectable => _currentPotentialSubscriber;
+
+		public IInputSubscriber CurrentActiveSubscriber => _currentSubscriber;
+
+		public event Action<ISelectable> HoveredSelectableChanged;
 
 		public bool IsMovementBlocked { get; private set; }
 
@@ -175,8 +182,14 @@ namespace WaveProject.UserInput
 
 		private void ClearOutline()
 		{
-			_currentPotentialSubscriber?.Deselect();
+			if (_currentPotentialSubscriber == null)
+			{
+				return;
+			}
+
+			_currentPotentialSubscriber.Deselect();
 			_currentPotentialSubscriber = null;
+			HoveredSelectableChanged?.Invoke(null);
 		}
 
 		private void SetOutline(ISelectable selectable)
@@ -189,6 +202,7 @@ namespace WaveProject.UserInput
 			_currentPotentialSubscriber?.Deselect();
 			_currentPotentialSubscriber = selectable;
 			_currentPotentialSubscriber.Select();
+			HoveredSelectableChanged?.Invoke(_currentPotentialSubscriber);
 		}
 
 		private void TrySubscribe()

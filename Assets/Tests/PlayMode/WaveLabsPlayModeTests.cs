@@ -2566,5 +2566,233 @@ namespace WaveProject.Tests.PlayMode
 		}
 
 		#endregion
+
+		#region 11. T6.6 — UI Redesign, Interactive Equipment Guide, Tooltips & Esc
+
+		[UnityTest]
+		public IEnumerator T66_MainMenu_GuideAndSettingsWithShift_OpenCloseAndEscape()
+		{
+			yield return LoadSceneAndTick("MainMenu", 6);
+
+			Component mainMenu = (Component)FindSingleRuntimeObject("WaveProject.UI.MainMenu");
+			Component guideView = (Component)FindSingleRuntimeObject("WaveProject.UI.EquipmentGuideUIView", includeInactive: true);
+			Component escHandler = (Component)FindSingleRuntimeObject("WaveProject.UI.LabEscKeyHandler", includeInactive: true);
+
+			Transform homePanel = mainMenu.transform.Find("MainMenu");
+			Transform labsPanel = mainMenu.transform.Find("LabSelectMenu");
+			Transform settingsPanel = mainMenu.transform.Find("SettingsMenu");
+			Assert.IsNotNull(homePanel);
+			Assert.IsNotNull(labsPanel);
+			Assert.IsNotNull(settingsPanel);
+
+			// 1. Starts on Home screen with EquipmentGuide closed, zero truncated texts
+			Assert.IsTrue(homePanel.gameObject.activeSelf);
+			Assert.IsFalse(GetProperty<bool>(guideView, "IsOpen"), "MainMenu EquipmentGuideUIView must start closed.");
+			AssertNoTruncatedActiveTexts("MainMenu_Home");
+			AssertNoManualButtonsOrTexts("MainMenu");
+
+			// 2. Open "Обучение и оборудование" -> browse all 4 categories + all 4 stands -> close with Esc
+			Button guideOpenBtn = GetField<Button>(guideView, "_openButton");
+			Assert.IsNotNull(guideOpenBtn, "MainMenu GuideButton must be wired to EquipmentGuideUIView._openButton.");
+			guideOpenBtn.onClick.Invoke();
+			yield return null;
+
+			Assert.IsTrue(GetProperty<bool>(guideView, "IsOpen"), "GuideButton must open EquipmentGuideUIView.");
+			Assert.IsFalse(GetProperty<bool>(guideView, "IsTourMode"), "MainMenu opens Reference Guide mode (not Tour).");
+
+			Type catEnum = GetRuntimeType("WaveProject.UI.GuideCategory");
+			Type labEnum = GetRuntimeType("WaveProject.UI.LabId");
+			foreach (string catName in new[] { "Controls", "Generator", "Receiver", "Stand" })
+			{
+				InvokeMethod(guideView, "SelectCategory", Enum.Parse(catEnum, catName));
+				yield return null;
+				AssertNoTruncatedActiveTexts($"MainMenu_Guide_{catName}");
+			}
+
+			foreach (string labName in new[] { "Lab1", "Lab2", "Lab3", "Lab4" })
+			{
+				InvokeMethod(guideView, "SelectStandLab", Enum.Parse(labEnum, labName));
+				yield return null;
+				AssertNoTruncatedActiveTexts($"MainMenu_Guide_Stand_{labName}");
+			}
+
+			AssertNoManualButtonsOrTexts("MainMenu_GuideOpen");
+			Assert.IsTrue((bool)InvokeMethod(escHandler, "HandleEscape"), "Esc must close EquipmentGuideUIView in MainMenu.");
+			yield return null;
+			Assert.IsFalse(GetProperty<bool>(guideView, "IsOpen"), "EquipmentGuideUIView must be closed after Esc.");
+
+			// 3. Open LabSelectMenu -> verify 4 cards & close via Esc
+			InvokeMethod(mainMenu, "SetActiveMenu", labsPanel);
+			yield return null;
+			Assert.IsTrue(labsPanel.gameObject.activeSelf);
+			AssertNoTruncatedActiveTexts("MainMenu_Labs");
+			Assert.IsTrue((bool)InvokeMethod(escHandler, "HandleEscape"), "Esc must return from LabSelectMenu to Home.");
+			yield return null;
+			Assert.IsTrue(homePanel.gameObject.activeSelf);
+
+			// 4. Open SettingsMenu -> verify Controls card with Shift & close via Esc
+			InvokeMethod(mainMenu, "SetActiveMenu", settingsPanel);
+			yield return null;
+			Assert.IsTrue(settingsPanel.gameObject.activeSelf);
+			bool hasShiftControlDoc = settingsPanel
+				.GetComponentsInChildren<TMP_Text>(false)
+				.Any(t => !string.IsNullOrEmpty(t.text) && t.text.IndexOf("Shift", StringComparison.OrdinalIgnoreCase) >= 0);
+			Assert.IsTrue(hasShiftControlDoc, "MainMenu SettingsMenu must display Controls card mentioning Shift.");
+			AssertNoTruncatedActiveTexts("MainMenu_Settings");
+
+			Assert.IsTrue((bool)InvokeMethod(escHandler, "HandleEscape"), "Esc must return from SettingsMenu to Home.");
+			yield return null;
+			Assert.IsTrue(homePanel.gameObject.activeSelf);
+
+			AssertNoCapturedErrors("T66_MainMenu_GuideAndSettingsWithShift_OpenCloseAndEscape");
+		}
+
+		[UnityTest]
+		public IEnumerator T66_AllFourLabs_Tour_Guide_Tooltip_Esc_InputLock_ZeroTruncation_AndP2()
+		{
+			foreach (string sceneName in new[] { "Lab1", "Lab2", "Lab3", "Lab4" })
+			{
+				yield return LoadSceneAndTick(sceneName, 6);
+
+				Assert.IsTrue(TryGetService("WaveProject.UserInput.InputController", out object inputCtrl), $"{sceneName}: InputController missing.");
+				Component guideView = (Component)FindSingleRuntimeObject("WaveProject.UI.EquipmentGuideUIView", includeInactive: true);
+				Component tooltipUi = (Component)FindSingleRuntimeObject("WaveProject.UI.ControlTooltipUI", includeInactive: true);
+				Component escHandler = (Component)FindSingleRuntimeObject("WaveProject.UI.LabEscKeyHandler", includeInactive: true);
+				object helpView = FindSingleRuntimeObject("WaveProject.HelpUIView", includeInactive: true);
+				object menuView = FindSingleRuntimeObject("WaveProject.UI.MenuUIView", includeInactive: true);
+
+				// 1. Starts closed without blocking input; tooltip starts hidden
+				Assert.IsFalse(GetProperty<bool>(guideView, "IsOpen"), $"{sceneName}: Guide must NOT auto-open on scene start.");
+				Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), $"{sceneName}: Input must start unblocked.");
+				Assert.IsFalse(GetProperty<bool>(tooltipUi, "IsVisible"), $"{sceneName}: ControlTooltipUI must start hidden.");
+				AssertNoTruncatedActiveTexts($"{sceneName}_InitialHUD");
+
+				// 2. Verify ControlTooltipUI resolves real Generator FreqHandler and displays Shift hint
+				InvokeMethod(tooltipUi, "ShowPreviewForObject", "FreqHandler", "[GAME]/Station/Generator/Model/Generator/FreqHandler", true);
+				yield return null;
+				Assert.IsTrue(GetProperty<bool>(tooltipUi, "IsVisible"), $"{sceneName}: Tooltip preview should be visible.");
+				StringAssert.Contains("Частота", GetProperty<string>(tooltipUi, "CurrentTitle"));
+				StringAssert.Contains("Shift", GetProperty<string>(tooltipUi, "CurrentHint"));
+				AssertNoTruncatedActiveTexts($"{sceneName}_Tooltip");
+				InvokeMethod(tooltipUi, "HideImmediate");
+
+				// 3. Open Interactive Tour via real GuideButton -> blocks input
+				Button openBtn = GetField<Button>(guideView, "_openButton");
+				Button nextBtn = GetField<Button>(guideView, "_tourNextButton");
+				Button prevBtn = GetField<Button>(guideView, "_tourPrevButton");
+				Button switchToGuideBtn = GetField<Button>(guideView, "_tourModeTabGuideButton");
+				Assert.IsNotNull(openBtn);
+				Assert.IsNotNull(nextBtn);
+				Assert.IsNotNull(prevBtn);
+				Assert.IsNotNull(switchToGuideBtn);
+
+				openBtn.onClick.Invoke();
+				yield return null;
+				Assert.IsTrue(GetProperty<bool>(guideView, "IsOpen"), $"{sceneName}: GuideButton must open tour.");
+				Assert.IsTrue(GetProperty<bool>(guideView, "IsTourMode"), $"{sceneName}: GuideButton in lab must open Tour mode.");
+				Assert.AreEqual(0, GetProperty<int>(guideView, "CurrentStepIndex"));
+				Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), $"{sceneName}: Open tour must block 3D input.");
+
+				int stepCount = GetProperty<int>(guideView, "StepCount");
+				Assert.GreaterOrEqual(stepCount, 5);
+
+				// Walk Next -> Next -> Prev -> through to last step
+				nextBtn.onClick.Invoke();
+				yield return null;
+				Assert.AreEqual(1, GetProperty<int>(guideView, "CurrentStepIndex"));
+				AssertNoTruncatedActiveTexts($"{sceneName}_TourStep2");
+
+				IDictionary savedOutlines = GetField<IDictionary>(guideView, "_savedOutlines");
+				Assert.Greater(savedOutlines.Count, 0, $"{sceneName}: Tour step 2 (Generator) must highlight 3D Outline(s).");
+
+				prevBtn.onClick.Invoke();
+				yield return null;
+				Assert.AreEqual(0, GetProperty<int>(guideView, "CurrentStepIndex"));
+				Assert.AreEqual(0, savedOutlines.Count, $"{sceneName}: Tour step 1 (overview) must clear 3D outlines.");
+
+				for (int s = 1; s < stepCount; s++)
+				{
+					nextBtn.onClick.Invoke();
+					yield return null;
+					Assert.AreEqual(s, GetProperty<int>(guideView, "CurrentStepIndex"));
+					AssertNoTruncatedActiveTexts($"{sceneName}_TourStep_{s + 1}");
+				}
+
+				// 4. Switch from Tour to Equipment Reference Guide -> outlines cleared, all 4 categories render cleanly
+				switchToGuideBtn.onClick.Invoke();
+				yield return null;
+				Assert.IsTrue(GetProperty<bool>(guideView, "IsOpen"));
+				Assert.IsFalse(GetProperty<bool>(guideView, "IsTourMode"));
+				Assert.AreEqual(0, savedOutlines.Count, $"{sceneName}: Switching to Guide must clear 3D outlines.");
+
+				Type catEnum = GetRuntimeType("WaveProject.UI.GuideCategory");
+				foreach (string catName in new[] { "Controls", "Generator", "Receiver", "Stand" })
+				{
+					InvokeMethod(guideView, "SelectCategory", Enum.Parse(catEnum, catName));
+					yield return null;
+					AssertNoTruncatedActiveTexts($"{sceneName}_Guide_{catName}");
+				}
+
+				AssertNoManualButtonsOrTexts($"{sceneName}_GuideOpen");
+
+				// 5. Close Guide via Esc -> unblocks 3D input and leaves 0 saved outlines
+				Assert.IsTrue((bool)InvokeMethod(escHandler, "HandleEscape"), $"{sceneName}: Esc must close EquipmentGuideUIView.");
+				yield return null;
+				Assert.IsFalse(GetProperty<bool>(guideView, "IsOpen"));
+				Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"), $"{sceneName}: Closing guide must unblock 3D input.");
+				Assert.AreEqual(0, savedOutlines.Count);
+
+				// 6. Esc cleanly closes HelpUIView & MenuUIView and unblocks input
+				Button helpBtn = GetField<Button>(helpView, "_helpButton");
+				Button settingsBtn = GetField<Button>(menuView, "_settingsButton");
+				helpBtn.onClick.Invoke();
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsTrue(GetProperty<bool>(helpView, "IsOpened"));
+				Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+				Assert.IsTrue((bool)InvokeMethod(escHandler, "HandleEscape"), $"{sceneName}: Esc must close HelpUIView.");
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsFalse(GetProperty<bool>(helpView, "IsOpened"));
+				Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+
+				settingsBtn.onClick.Invoke();
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsTrue(GetProperty<bool>(menuView, "IsOpened"));
+				Assert.IsTrue(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+				Assert.IsTrue((bool)InvokeMethod(escHandler, "HandleEscape"), $"{sceneName}: Esc must close MenuUIView.");
+				DOTween.CompleteAll(withCallbacks: true);
+				yield return null;
+				Assert.IsFalse(GetProperty<bool>(menuView, "IsOpened"));
+				Assert.IsFalse(GetProperty<bool>(inputCtrl, "IsUserInputBlocked"));
+			}
+
+			AssertNoCapturedErrors("T66_AllFourLabs_Tour_Guide_Tooltip_Esc_InputLock_ZeroTruncation_AndP2");
+		}
+
+		private static void AssertNoTruncatedActiveTexts(string context)
+		{
+			Canvas.ForceUpdateCanvases();
+			foreach (TMP_Text tmp in UnityEngine.Object.FindObjectsByType<TMP_Text>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+			{
+				if (tmp == null || !tmp.isActiveAndEnabled || string.IsNullOrEmpty(tmp.text))
+				{
+					continue;
+				}
+
+				if (tmp.GetComponentInParent<Canvas>() == null)
+				{
+					continue;
+				}
+
+				tmp.ForceMeshUpdate();
+				Assert.IsFalse(
+					tmp.isTextTruncated,
+					$"[{context}] TMP_Text '{tmp.name}' is truncated: '{tmp.text}'.");
+			}
+		}
+
+		#endregion
 	}
 }

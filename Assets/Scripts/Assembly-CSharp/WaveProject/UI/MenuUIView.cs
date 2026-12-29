@@ -71,6 +71,25 @@ namespace WaveProject.UI
 
 		private bool _inProcess;
 
+		public bool IsOpened => _opened;
+
+		public void CloseIfOpen()
+		{
+			if (!_opened)
+			{
+				return;
+			}
+
+			if (_inProcess)
+			{
+				_animationSequence?.Kill();
+				_animationSequence = null;
+				_inProcess = false;
+			}
+
+			ToggleShowMenu();
+		}
+
 		private void OnEnable()
 		{
 			_settingsButton.onClick.AddListener(ToggleShowMenu);
@@ -120,15 +139,33 @@ namespace WaveProject.UI
 		private IEnumerator HideButtonsIfWeb()
 		{
 #if UNITY_WEBGL
-			_exitButton.gameObject.SetActive(false);
-			_resolutionDropdown.gameObject.SetActive(false);
-			_verticalLayoutGroup.enabled = true;
-			_menuBackground.offsetMin = new Vector2(_menuBackground.offsetMin.x, _menuBackground.offsetMax.y);
-			yield return null;
-			_verticalLayoutGroup.enabled = false;
-			foreach (RectTransform child in _buttonsHolder)
+			if (_exitButton != null)
 			{
-				child.anchoredPosition = new Vector2(_xHidedButtonsPosition, child.anchoredPosition.y);
+				_exitButton.gameObject.SetActive(false);
+			}
+
+			if (_resolutionDropdown != null)
+			{
+				_resolutionDropdown.gameObject.SetActive(false);
+			}
+
+			if (_verticalLayoutGroup != null)
+			{
+				_verticalLayoutGroup.enabled = true;
+				yield return null;
+				_verticalLayoutGroup.enabled = false;
+			}
+			else
+			{
+				yield return null;
+			}
+
+			if (_buttonsHolder != null)
+			{
+				foreach (RectTransform child in _buttonsHolder)
+				{
+					child.anchoredPosition = new Vector2(_xHidedButtonsPosition, child.anchoredPosition.y);
+				}
 			}
 #else
 			yield break;
@@ -165,8 +202,8 @@ namespace WaveProject.UI
 		{
 			_fullscreenModeDropdown.options = new List<TMP_Dropdown.OptionData>
 			{
-				new TMP_Dropdown.OptionData("Fullscreen"),
-				new TMP_Dropdown.OptionData("Windowed")
+				new TMP_Dropdown.OptionData("Полный экран"),
+				new TMP_Dropdown.OptionData("Оконный")
 			};
 			_fullscreenModeDropdown.SetValueWithoutNotify(Screen.fullScreenMode == FullScreenMode.FullScreenWindow ? 0 : 1);
 			_fullscreenModeDropdown.RefreshShownValue();

@@ -27,6 +27,9 @@ namespace WaveProject.UI
 		[SerializeField]
 		private Button _exitButton;
 
+		[SerializeField]
+		private GameObject _resolutionRow = null;
+
 		private InputController _inputController;
 
 		private void OnEnable()
@@ -57,6 +60,10 @@ namespace WaveProject.UI
 		private IEnumerator HideButtonsIfWeb()
 		{
 #if UNITY_WEBGL
+			if (_resolutionRow != null)
+			{
+				_resolutionRow.SetActive(false);
+			}
 			_resolutionDropdown.gameObject.SetActive(false);
 			_exitButton.gameObject.SetActive(false);
 			yield return null;
@@ -95,8 +102,8 @@ namespace WaveProject.UI
 		{
 			_fullscreenModeDropdown.options = new List<TMP_Dropdown.OptionData>
 			{
-				new TMP_Dropdown.OptionData("Fullscreen"),
-				new TMP_Dropdown.OptionData("Windowed")
+				new TMP_Dropdown.OptionData("Полный экран"),
+				new TMP_Dropdown.OptionData("Оконный")
 			};
 			_fullscreenModeDropdown.SetValueWithoutNotify(Screen.fullScreenMode == FullScreenMode.FullScreenWindow ? 0 : 1);
 			_fullscreenModeDropdown.RefreshShownValue();
