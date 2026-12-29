@@ -143,6 +143,11 @@ namespace WaveProject.Station.PlateLogic
 		{
 			if (_currentPlate != null)
 			{
+				if (_currentPlate.MovementInteractable != null)
+				{
+					_currentPlate.MovementInteractable.ChangingFinished -= FinishPlateInserting;
+				}
+
 				_currentPlate.Hide();
 			}
 

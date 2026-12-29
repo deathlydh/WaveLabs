@@ -5,6 +5,13 @@ namespace WaveProject
 {
 	public class Lab4Calculation : Calculator
 	{
+		/// <summary>
+		/// Deterministic fallback theta_init (midpoint of [110, 130] deg) used only when
+		/// PowerUnit is null or has not been initialized (e.g. isolated unit tests).
+		/// In runtime scenes, PowerUnit.Init() is the single source of truth for theta_init.
+		/// </summary>
+		public const float FallbackInitialPolarizationAngleDeg = (float)Lab4Math.DefaultInitialPolarizationAngleDeg;
+
 		[SerializeField]
 		private PowerUnit powerUnit;
 
@@ -16,9 +23,10 @@ namespace WaveProject
 
 		private float ferriteDiff;
 
-		private float initialPolarizationAngle;
-
-		public float InitialPolarizationAngleDeg => initialPolarizationAngle;
+		public float InitialPolarizationAngleDeg =>
+			(powerUnit != null && powerUnit.HasInitialPolarizationAngle)
+				? powerUnit.InitialPolarizationAngleDeg
+				: FallbackInitialPolarizationAngleDeg;
 
 		public float FerriteAttenuationDiffDb => ferriteDiff;
 
@@ -28,15 +36,11 @@ namespace WaveProject
 
 		public override void Init()
 		{
-			initialPolarizationAngle = UnityEngine.Random.Range(
-				(float)Lab4Math.MinInitialPolarizationAngleDeg,
-				(float)Lab4Math.MaxInitialPolarizationAngleDeg);
-
 			ferriteDiff = UnityEngine.Random.Range(
 				(float)Lab4Math.MinFerriteAttenuationDiffDb,
 				(float)Lab4Math.MaxFerriteAttenuationDiffDb);
 
-			betta = initialPolarizationAngle;
+			betta = ResolvePolarizationAngle();
 		}
 
 		public override float CalculateValue(float PowerFactor, float Frequency)
@@ -52,10 +56,7 @@ namespace WaveProject
 				return 0f;
 			}
 
-			float unitPolarizationAngle = powerUnit.GetPolarizationAngle();
-			betta = (Lab4Math.IsFinite(unitPolarizationAngle) && unitPolarizationAngle != 0f)
-				? unitPolarizationAngle
-				: initialPolarizationAngle;
+			betta = ResolvePolarizationAngle();
 
 			float unitRotation = powerUnit.GetRotation();
 			if (!Lab4Math.IsFinite(unitRotation))
@@ -74,6 +75,20 @@ namespace WaveProject
 
 			float result = (float)squaredSignal;
 			return Lab4Math.IsFinite(result) ? result : 0f;
+		}
+
+		private float ResolvePolarizationAngle()
+		{
+			if (powerUnit != null && powerUnit.HasInitialPolarizationAngle)
+			{
+				float unitPolarizationAngle = powerUnit.GetPolarizationAngle();
+				if (Lab4Math.IsFinite(unitPolarizationAngle))
+				{
+					return unitPolarizationAngle;
+				}
+			}
+
+			return FallbackInitialPolarizationAngleDeg;
 		}
 
 		public Lab4Calculation()

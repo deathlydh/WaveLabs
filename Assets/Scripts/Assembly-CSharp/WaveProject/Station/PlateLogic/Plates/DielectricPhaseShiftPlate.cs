@@ -16,9 +16,18 @@ namespace WaveProject.Station.PlateLogic.Plates
 
 		public override double GetReceiverSignalLevel(float angleInRadians, double variantWavelength)
 		{
+			if (float.IsNaN(PlateLength) || float.IsInfinity(PlateLength)
+				|| float.IsNaN(PlateThickness) || float.IsInfinity(PlateThickness)
+				|| double.IsNaN(_resistance) || double.IsInfinity(_resistance)
+				|| PlateLength < 0f
+				|| PlateThickness < 0f)
+			{
+				return 0.0;
+			}
+
 			double wavelength01 = GetWavelength01(variantWavelength);
 			double wavelength10 = GetWavelength10(variantWavelength);
-			if (wavelength01 <= 0.0 || wavelength10 <= 0.0 || PlateLength < 0f || PlateThickness < 0f)
+			if (wavelength01 <= 0.0 || wavelength10 <= 0.0)
 			{
 				return 0.0;
 			}
@@ -77,7 +86,8 @@ namespace WaveProject.Station.PlateLogic.Plates
 
 		private Complex GetZIn(double variantWavelength, double plateLength, double plateThickness)
 		{
-			if (double.IsNaN(plateLength) || double.IsInfinity(plateLength) || plateLength < 0.0)
+			if (double.IsNaN(plateLength) || double.IsInfinity(plateLength) || plateLength < 0.0
+				|| double.IsNaN(plateThickness) || double.IsInfinity(plateThickness) || plateThickness < 0.0)
 			{
 				return Complex.Zero;
 			}

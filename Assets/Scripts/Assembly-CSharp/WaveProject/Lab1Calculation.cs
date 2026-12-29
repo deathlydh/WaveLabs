@@ -68,12 +68,12 @@ namespace WaveProject
 
 		public void SendX(float x)
 		{
-			xDistance = x;
+			xDistance = float.IsNaN(x) || float.IsInfinity(x) ? 0f : x;
 		}
 
 		public void SendZ(float z)
 		{
-			zDistance = z;
+			zDistance = float.IsNaN(z) || float.IsInfinity(z) ? 0f : z;
 		}
 
 		public Lab1Calculation()

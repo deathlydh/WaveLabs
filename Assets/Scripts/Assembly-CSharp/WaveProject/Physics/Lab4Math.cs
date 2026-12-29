@@ -10,6 +10,7 @@ namespace WaveProject.PhysicsModels
 	{
 		public const double MinInitialPolarizationAngleDeg = 110.0;
 		public const double MaxInitialPolarizationAngleDeg = 130.0;
+		public const double DefaultInitialPolarizationAngleDeg = 120.0;
 
 		public const double MinFerriteAttenuationDiffDb = 10.0;
 		public const double MaxFerriteAttenuationDiffDb = 20.0;

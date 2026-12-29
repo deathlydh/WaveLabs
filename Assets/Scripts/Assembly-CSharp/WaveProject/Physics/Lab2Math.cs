@@ -70,7 +70,13 @@ namespace WaveProject.PhysicsModels
 		/// </summary>
 		public static double CalculateTotalDistanceZ(double pistonOffsetMeters, double probeOffsetMeters = DefaultProbeOffset)
 		{
-			return pistonOffsetMeters + probeOffsetMeters;
+			if (!IsFinite(pistonOffsetMeters) || !IsFinite(probeOffsetMeters))
+			{
+				return 0.0;
+			}
+
+			double z = pistonOffsetMeters + probeOffsetMeters;
+			return IsFinite(z) ? z : 0.0;
 		}
 
 		/// <summary>
@@ -102,7 +108,8 @@ namespace WaveProject.PhysicsModels
 				return 0.0;
 			}
 
-			return waveSpeed / cutoffWavelength;
+			double cutoffFrequency = waveSpeed / cutoffWavelength;
+			return IsPositiveFinite(cutoffFrequency) ? cutoffFrequency : 0.0;
 		}
 
 		/// <summary>
@@ -118,7 +125,8 @@ namespace WaveProject.PhysicsModels
 				return 0.0;
 			}
 
-			return waveSpeed / cutoffWavelength;
+			double cutoffFrequency = waveSpeed / cutoffWavelength;
+			return IsPositiveFinite(cutoffFrequency) ? cutoffFrequency : 0.0;
 		}
 
 		/// <summary>
@@ -181,12 +189,23 @@ namespace WaveProject.PhysicsModels
 
 			double z = CalculateTotalDistanceZ(pistonOffsetMeters, probeOffsetMeters);
 			double phiRad = DegreesToRadians(angleDegrees);
+			if (!IsFinite(phiRad))
+			{
+				return 0.0;
+			}
+
 			double sinAbsPhi = Math.Sin(Math.Abs(phiRad));
 
 			double lambdaH11 = CalculateWaveguideWavelengthH11(frequencyHz, waveguideRadiusMeters, waveSpeed);
-			double h11Term = lambdaH11 > 0.0
-				? sinAbsPhi * Math.Sin(2.0 * Math.PI * z / lambdaH11)
-				: 0.0;
+			double h11Term = 0.0;
+			if (lambdaH11 > 0.0)
+			{
+				double phaseH11 = 2.0 * Math.PI * z / lambdaH11;
+				if (IsFinite(phaseH11))
+				{
+					h11Term = sinAbsPhi * Math.Sin(phaseH11);
+				}
+			}
 
 			if (isSmoothTransition)
 			{
@@ -194,9 +213,15 @@ namespace WaveProject.PhysicsModels
 			}
 
 			double lambdaE01 = CalculateWaveguideWavelengthE01(frequencyHz, waveguideRadiusMeters, waveSpeed);
-			double e01Term = lambdaE01 > 0.0
-				? Math.Sin(2.0 * Math.PI * z / lambdaE01)
-				: 0.0;
+			double e01Term = 0.0;
+			if (lambdaE01 > 0.0)
+			{
+				double phaseE01 = 2.0 * Math.PI * z / lambdaE01;
+				if (IsFinite(phaseE01))
+				{
+					e01Term = Math.Sin(phaseE01);
+				}
+			}
 
 			double result = h11Suppression * h11Term + e01Term;
 			return IsFinite(result) ? result : 0.0;
@@ -311,7 +336,7 @@ namespace WaveProject.PhysicsModels
 
 			double ratio = freeSpaceWavelength / cutoffWavelength;
 			double radicand = 1.0 - ratio * ratio;
-			if (radicand <= 0.0)
+			if (!(radicand > 0.0))
 			{
 				return 0.0;
 			}

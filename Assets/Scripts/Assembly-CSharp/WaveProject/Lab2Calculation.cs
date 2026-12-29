@@ -40,10 +40,14 @@ namespace WaveProject
 
 		public override float CalculateValue(float PowerFactor, float Frequency)
 		{
+			double speed = waveSpeed > 0f && !float.IsNaN(waveSpeed) && !float.IsInfinity(waveSpeed)
+				? waveSpeed
+				: Lab2Math.SpeedOfLight;
+
 			double frequencyHz = Lab2Math.MHzToHz(Frequency);
-			double lambda = Lab2Math.CalculateFreeSpaceWavelength(frequencyHz, waveSpeed);
-			double lambdaE01 = Lab2Math.CalculateWaveguideWavelengthE01(frequencyHz, waveguideRadius, waveSpeed);
-			double lambdaH11 = Lab2Math.CalculateWaveguideWavelengthH11(frequencyHz, waveguideRadius, waveSpeed);
+			double lambda = Lab2Math.CalculateFreeSpaceWavelength(frequencyHz, speed);
+			double lambdaE01 = Lab2Math.CalculateWaveguideWavelengthE01(frequencyHz, waveguideRadius, speed);
+			double lambdaH11 = Lab2Math.CalculateWaveguideWavelengthH11(frequencyHz, waveguideRadius, speed);
 
 			waveLength = ToSafeFloat(lambda);
 			secondaryWaveLength = ToSafeFloat(lambdaE01);
@@ -66,7 +70,7 @@ namespace WaveProject
 				waveguideRadius,
 				basePistonOffset,
 				waveSupression,
-				waveSpeed);
+				speed);
 
 			return ToSafeFloat(squaredSignal);
 		}
@@ -77,6 +81,11 @@ namespace WaveProject
 
 		private static float ToSafeFloat(double value)
 		{
+			if (double.IsNaN(value) || double.IsInfinity(value))
+			{
+				return 0f;
+			}
+
 			float result = (float)value;
 			return float.IsNaN(result) || float.IsInfinity(result) ? 0f : result;
 		}

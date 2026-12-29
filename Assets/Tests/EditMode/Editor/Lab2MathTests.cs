@@ -484,6 +484,173 @@ namespace WaveProject.Tests.EditMode
 			Assert.IsFalse(float.IsNaN(overflowVal) || float.IsInfinity(overflowVal));
 		}
 
+		[Test]
+		public void TotalDistanceCutoffFrequenciesAndPhaseOverflow_NeverReturnNaNOrInfinity()
+		{
+			// CalculateTotalDistanceZ guards
+			Assert.AreEqual(0.0, Lab2Math.CalculateTotalDistanceZ(double.NaN, 0.12), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateTotalDistanceZ(0.035, double.PositiveInfinity), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateTotalDistanceZ(double.MaxValue, double.MaxValue), 0.0);
+
+			// Cutoff frequency guards for invalid and tiny subnormal radius (division overflow)
+			Assert.AreEqual(0.0, Lab2Math.CalculateE01CutoffFrequencyHz(0.0), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateE01CutoffFrequencyHz(-0.015), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateE01CutoffFrequencyHz(double.NaN), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateE01CutoffFrequencyHz(1e-320), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateH11CutoffFrequencyHz(0.0), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateH11CutoffFrequencyHz(-0.015), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateH11CutoffFrequencyHz(double.NaN), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateH11CutoffFrequencyHz(1e-320), 0.0);
+
+			// Phase overflow (2*pi*z/lambda -> Infinity) must not produce NaN in either smooth or stepped mode
+			double fHz = Lab2Math.MHzToHz(9000.0);
+			double smoothOverflow = Lab2Math.CalculateFieldFactor(fHz, 1e308, 90.0, isSmoothTransition: true);
+			double steppedOverflow = Lab2Math.CalculateFieldFactor(fHz, 1e308, 90.0, isSmoothTransition: false);
+			Assert.AreEqual(0.0, smoothOverflow, 0.0);
+			Assert.AreEqual(0.0, steppedOverflow, 0.0);
+
+			// Non-finite inputs to CalculateSignalLevel -> 0 without NaN/Infinity
+			Assert.AreEqual(0.0, Lab2Math.CalculateSignalLevel(fHz, 0.035, 90.0, true, true, true, false, double.NaN, 1.0, 0.05), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateSignalLevel(fHz, 0.035, 90.0, false, true, true, false, 1.0, double.PositiveInfinity, 0.05), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateSignalLevel(fHz, 0.035, 90.0, false, true, true, false, 1.0, 1.0, double.NaN), 0.0);
+			Assert.AreEqual(0.0, Lab2Math.CalculateSignalLevel(fHz, 0.035, 90.0, true, true, true, false, 2.0, 1e308, 0.05), 0.0);
+		}
+
+		[Test]
+		public void OperatingBandSweep_7500To10500MHz_HandlesE01CutoffAndDispersionMonotonicity()
+		{
+			double fcE01MHz = Lab2Math.CalculateE01CutoffFrequencyHz() / 1e6;
+			double[] frequenciesMHz =
+			{
+				7500.0, 7600.0, 7650.0, 7654.0, fcE01MHz, 7655.0, 7700.0, 8000.0, 9000.0, 10000.0, 10500.0
+			};
+			double[] pistons = { Lab2Math.MinPistonOffset, 0.035, Lab2Math.MaxPistonOffset };
+			double[] angles = { 0.0, 90.0, 180.0, 270.0 };
+
+			double prevLambdaH11 = double.PositiveInfinity;
+			double prevLambdaE01 = double.PositiveInfinity;
+
+			foreach (double fMHz in frequenciesMHz)
+			{
+				double fHz = Lab2Math.MHzToHz(fMHz);
+				double lambda = Lab2Math.CalculateFreeSpaceWavelength(fHz);
+				double lambdaH11 = Lab2Math.CalculateWaveguideWavelengthH11(fHz);
+				double lambdaE01 = Lab2Math.CalculateWaveguideWavelengthE01(fHz);
+
+				// H11 propagates across the entire 7500..10500 MHz operating band (fc_H11 ~ 5860 MHz)
+				Assert.Greater(lambdaH11, lambda, $"H11 must propagate with lambda_g > lambda at {fMHz} MHz");
+				Assert.Less(lambdaH11, prevLambdaH11, $"lambda_H11 must strictly decrease with f at {fMHz} MHz");
+				prevLambdaH11 = lambdaH11;
+
+				if (fMHz <= fcE01MHz)
+				{
+					Assert.AreEqual(0.0, lambdaE01, 0.0, $"E01 must be cutoff (0) at {fMHz} MHz");
+				}
+				else
+				{
+					Assert.Greater(lambdaE01, lambdaH11, $"Above E01 cutoff, lambda_E01 > lambda_H11 at {fMHz} MHz");
+					Assert.Less(lambdaE01, prevLambdaE01, $"lambda_E01 must strictly decrease with f at {fMHz} MHz");
+					prevLambdaE01 = lambdaE01;
+				}
+
+				foreach (double zKz in pistons)
+				{
+					foreach (double phi in angles)
+					{
+						double sqSmooth = Lab2Math.CalculateSquaredSignal(1.5, fMHz, zKz, phi, isSmoothTransition: true);
+						double sqStepped = Lab2Math.CalculateSquaredSignal(1.5, fMHz, zKz, phi, isSmoothTransition: false);
+
+						Assert.IsFalse(double.IsNaN(sqSmooth) || double.IsInfinity(sqSmooth));
+						Assert.IsFalse(double.IsNaN(sqStepped) || double.IsInfinity(sqStepped));
+
+						// Below or at E01 cutoff: E01 = 0 so stepped = (p_под)^2 * smooth = 0.25 * smooth
+						if (fMHz <= fcE01MHz)
+						{
+							Assert.AreEqual(0.25 * sqSmooth, sqStepped, 1e-12,
+								$"Below E01 cutoff ({fMHz} MHz), stepped squared signal must equal 0.25 * smooth.");
+						}
+					}
+				}
+			}
+		}
+
+		[Test]
+		public void Lab2Calculation_Component_InvalidWaveSpeedRadiusAndCutoffs_AreSafe()
+		{
+			GameObject calcGo = CreateTrackedGameObject("Lab2CalcSafetyHost");
+			Lab2Calculation calc = calcGo.AddComponent<Lab2Calculation>();
+			GameObject stationGo = CreateTrackedGameObject("Lab2StationSafetyHost");
+			RotatableStation station = stationGo.AddComponent<RotatableStation>();
+
+			GameObject pistonGo = CreateTrackedGameObject("SafetyPiston");
+			pistonGo.AddComponent<BoxCollider>();
+			Outline pistonOutline = pistonGo.AddComponent<Outline>();
+			MoveBetweenPointsInteractable piston = pistonGo.AddComponent<MoveBetweenPointsInteractable>();
+			SetField(piston, "<Outline>k__BackingField", pistonOutline);
+			GameObject leftGo = CreateTrackedGameObject("SafetyLeft");
+			GameObject rightGo = CreateTrackedGameObject("SafetyRight");
+			leftGo.transform.position = Vector3.zero;
+			rightGo.transform.position = new Vector3(0f, 0f, 0.070f);
+			pistonGo.transform.position = new Vector3(0f, 0f, 0.035f);
+			piston._leftPoint = leftGo.transform;
+			piston._rightPoint = rightGo.transform;
+
+			GameObject rotGo = CreateTrackedGameObject("SafetyRot");
+			rotGo.AddComponent<BoxCollider>();
+			Outline rotOutline = rotGo.AddComponent<Outline>();
+			Type rotType = typeof(MoveBetweenPointsInteractable).Assembly.GetType(
+				"WaveProject.Interaction.InfiniteRotateInteractable",
+				throwOnError: true);
+			Component rotPart = rotGo.AddComponent(rotType);
+			SetField(rotPart, "<Outline>k__BackingField", rotOutline);
+			SetField(rotPart, "<ExitAxis>k__BackingField", Vector3.forward);
+			rotGo.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+
+			SetField(station, "_piston", piston);
+			SetField(station, "_rotatablePart", rotPart);
+			SetField(calc, "_rotatableStation", station);
+			calc.Init();
+
+			double expected9000 = Lab2Math.CalculateSquaredSignal(1.5, 9000.0, 0.035, 90.0, isSmoothTransition: true);
+
+			// Invalid waveSpeed (0, negative, NaN, Infinity) falls back cleanly to c = 3e8 m/s
+			foreach (float badSpeed in new[] { 0f, -3e8f, float.NaN, float.PositiveInfinity })
+			{
+				SetField(calc, "waveSpeed", badSpeed);
+				float val = calc.CalculateValue(1.5f, 9000f);
+				Assert.AreEqual((float)expected9000, val, 1e-5f, $"waveSpeed={badSpeed} should fall back to 3e8 m/s.");
+			}
+
+			SetField(calc, "waveSpeed", (float)Lab2Math.SpeedOfLight);
+
+			// Invalid waveguideRadius (0, negative, NaN) -> 0 without NaN/Infinity
+			foreach (float badRadius in new[] { 0f, -0.015f, float.NaN })
+			{
+				SetField(calc, "waveguideRadius", badRadius);
+				float val = calc.CalculateValue(1.5f, 9000f);
+				Assert.AreEqual(0f, val, 0f);
+				Assert.AreEqual(0f, calc.secondaryWaveLength, 0f);
+				Assert.AreEqual(0f, calc.closedWaveLength, 0f);
+			}
+
+			SetField(calc, "waveguideRadius", (float)Lab2Math.DefaultWaveguideRadius);
+
+			// Boundary frequencies (below H11, above H11, below E01, above E01, max 10500, NaN, -100)
+			calc._isConnectionSmooth = false;
+			foreach (float freq in new[] { float.NaN, -100f, 0f, 5859f, 5860f, 7500f, 7654f, 7655f, 10500f })
+			{
+				float val = calc.CalculateValue(1.5f, freq);
+				Assert.IsFalse(float.IsNaN(val) || float.IsInfinity(val), $"Invalid result at f={freq} MHz");
+				Assert.IsFalse(float.IsNaN(calc.waveLength) || float.IsInfinity(calc.waveLength));
+				Assert.IsFalse(float.IsNaN(calc.secondaryWaveLength) || float.IsInfinity(calc.secondaryWaveLength));
+				Assert.IsFalse(float.IsNaN(calc.closedWaveLength) || float.IsInfinity(calc.closedWaveLength));
+			}
+
+			// Invalid PowerFactor -> 0 without NaN/Infinity
+			Assert.AreEqual(0f, calc.CalculateValue(float.NaN, 9000f), 0f);
+			Assert.AreEqual(0f, calc.CalculateValue(float.PositiveInfinity, 9000f), 0f);
+		}
+
 		#endregion
 	}
 }

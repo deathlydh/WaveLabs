@@ -1132,6 +1132,311 @@ namespace WaveProject.Tests.EditMode
 			});
 		}
 
+		[Test]
+		public void Lab1_CarriageStation_OffsetsRemainExactUnderWorldTranslationAndRotation()
+		{
+			// Build Lab1.unity-matched hierarchy under a movable/rotatable Stand parent
+			GameObject stand = CreateTrackedGameObject("Lab1MovableStand");
+			CarriageStation station = stand.AddComponent<CarriageStation>();
+			Lab1Calculation calc = stand.AddComponent<Lab1Calculation>();
+
+			MoveBetweenPointsInteractable piston = CreateMoveBetweenPoints(
+				"StandPiston",
+				new Vector3(-0.4347658f, 0.1087394f, -0.305f),
+				new Vector3(-0.4347658f, 0.1087394f, -0.235f),
+				parent: stand.transform,
+				useLocalPositions: true);
+
+			GameObject longHolder = CreateTrackedGameObject("LongHolder");
+			longHolder.transform.SetParent(stand.transform, false);
+			MoveBetweenPointsInteractable longCarriage = CreateMoveBetweenPoints(
+				"StandLongCarriage",
+				new Vector3(-0.4341927f, -0.329f, -2.018f),
+				new Vector3(-0.4341927f, -0.329f, -1.502f),
+				parent: longHolder.transform,
+				useLocalPositions: true);
+
+			MoveBetweenPointsInteractable crossCarriage = CreateMoveBetweenPoints(
+				"StandCrossCarriage",
+				new Vector3(-0.39f, -0.329f, -1.752309f),
+				new Vector3(-0.505f, -0.329f, -1.752309f),
+				parent: stand.transform,
+				useLocalPositions: true);
+
+			SetField(station, "_piston", piston);
+			station._longCarriage = longCarriage;
+			station._crossCarriage = crossCarriage;
+			SetField(station, "_calculator", calc);
+			SetField(station, "ConstDistFromLongToPiston", (float)Lab1Math.LongitudinalSlotBaseOffsetMeters);
+			SetField(station, "ConstDistFromCrossToPiston", (float)Lab1Math.TransverseSlotBaseOffsetMeters);
+			station.ConstStandWidth = (float)Lab1Math.WaveguideWidthMeters;
+
+			SetField(calc, "_carriageStation", station);
+			SetField(calc, "waveSpeed", (float)Lab1Math.SpeedOfLight);
+			calc.Init();
+			station.Init();
+
+			Vector3[] standPositions =
+			{
+				Vector3.zero,
+				new Vector3(-9.35f, 1.805f, 1.46f), // Lab1.unity actual world offset
+				new Vector3(0.01f, -3.2f, -0.02f),  // Spanning across origin
+				new Vector3(18.5f, 4.0f, -12.75f)
+			};
+
+			Quaternion[] standRotations =
+			{
+				Quaternion.identity,
+				Quaternion.Euler(0f, 90f, 0f),
+				Quaternion.Euler(0f, 180f, 0f),
+				Quaternion.Euler(0f, 270f, 0f),
+				Quaternion.Euler(25f, 90f, -15f)
+			};
+
+			const float tPiston = 0.4f; // 0.028 m
+			const float tLong = 0.75f;  // 0.129 m
+			const float tCross = 0.5f;  // 0.0115 m
+
+			double expectedLongVal = Lab1Math.CalculateSquaredSignalTerm(
+				1.4, 9000.0, Lab1SlotType.Longitudinal, Lab1ProbeType.Pin, 1.0,
+				Lab1Math.CalculateLongitudinalZ(0.028, 0.129));
+			double expectedCrossVal = Lab1Math.CalculateSquaredSignalTerm(
+				1.4, 9000.0, Lab1SlotType.Transverse, Lab1ProbeType.Pin, 0.0115,
+				Lab1Math.CalculateTransverseZ(0.028));
+
+			foreach (Vector3 pos in standPositions)
+			{
+				foreach (Quaternion rot in standRotations)
+				{
+					stand.transform.position = pos;
+					stand.transform.rotation = rot;
+
+					// Verify full [0, max] travel at each pose
+					piston.SetDefaultPosition(0f);
+					Assert.AreEqual(0f, (float)InvokeMethod(station, "GetPistonOffset"), PositionTol);
+					piston.SetDefaultPosition(1f);
+					Assert.AreEqual(0.070f, (float)InvokeMethod(station, "GetPistonOffset"), PositionTol);
+
+					longCarriage.SetDefaultPosition(0f);
+					Assert.AreEqual(0f, (float)InvokeMethod(station, "GetLongOffset"), PositionTol);
+					longCarriage.SetDefaultPosition(1f);
+					Assert.AreEqual(0.172f, (float)InvokeMethod(station, "GetLongOffset"), PositionTol);
+
+					crossCarriage.SetDefaultPosition(0f);
+					Assert.AreEqual(0f, (float)InvokeMethod(station, "GetCrossOffset"), PositionTol);
+					crossCarriage.SetDefaultPosition(1f);
+					Assert.AreEqual(0.023f, (float)InvokeMethod(station, "GetCrossOffset"), PositionTol);
+
+					// Verify physics calculation is invariant under pose
+					piston.SetDefaultPosition(tPiston);
+					longCarriage.SetDefaultPosition(tLong);
+					crossCarriage.SetDefaultPosition(tCross);
+
+					// 32-bit float world-space matrix roundoff at |pos|~23 m (~2e-6 m) maps to ~2e-4 signal delta
+					const float poseSignalTol = 5e-4f;
+					station.longInsert = true;
+					station.crossInsert = false;
+					station.loopInsert = false;
+					station.Update();
+					Assert.AreEqual((float)expectedLongVal, calc.CalculateValue(1.4f, 9000f), poseSignalTol,
+						$"Longitudinal signal varied at pos={pos}, rot={rot.eulerAngles}");
+
+					station.longInsert = false;
+					station.crossInsert = true;
+					station.Update();
+					Assert.AreEqual((float)expectedCrossVal, calc.CalculateValue(1.4f, 9000f), poseSignalTol,
+						$"Transverse signal varied at pos={pos}, rot={rot.eulerAngles}");
+				}
+			}
+		}
+
+		[Test]
+		public void Lab1_CarriageStation_InitAndUpdate_WithNullSlidersOrMissingPoints_DoesNotThrow()
+		{
+			GameObject root = CreateTrackedGameObject("BareCarriageStation");
+			CarriageStation station = root.AddComponent<CarriageStation>();
+			TextMeshProUGUI pistonText = CreateText("BarePistonText");
+			TextMeshProUGUI longText = CreateText("BareLongText");
+			TextMeshProUGUI crossText = CreateText("BareCrossText");
+			SetField(station, "pistonOffsetText", pistonText);
+			SetField(station, "longOffsetText", longText);
+			SetField(station, "crossOffsetText", crossText);
+
+			// Sliders assigned without _leftPoint/_rightPoint
+			GameObject sliderGo = CreateTrackedGameObject("PointlessSlider");
+			sliderGo.AddComponent<BoxCollider>();
+			Outline outline = sliderGo.AddComponent<Outline>();
+			MoveBetweenPointsInteractable slider = sliderGo.AddComponent<MoveBetweenPointsInteractable>();
+			SetField(slider, "<Outline>k__BackingField", outline);
+			SetField(station, "_piston", slider);
+
+			Assert.DoesNotThrow(() =>
+			{
+				station.Init();
+				station.Update();
+			});
+
+			Assert.AreEqual(0f.ToString("0.00"), pistonText.text);
+			Assert.AreEqual(0f.ToString("0.00"), longText.text);
+			Assert.AreEqual(0f.ToString("0.00"), crossText.text);
+		}
+
+		[Test]
+		public void Lab2_RotatableStation_GetPistonOffset_InvariantUnderTranslationAndRotationWithSceneScale()
+		{
+			// Exact Lab2.unity hierarchy: RotatingStation (scale 0.075) -> Model (rotY 180) -> Piston -> LeftPos(0,0,0.7), RightPos(0,0,-0.2333546)
+			GameObject stationRoot = CreateTrackedGameObject("RotatingStationScene");
+			stationRoot.transform.localScale = new Vector3(0.075f, 0.075f, 0.075f);
+			RotatableStation station = stationRoot.AddComponent<RotatableStation>();
+			Lab2Calculation calc = stationRoot.AddComponent<Lab2Calculation>();
+
+			GameObject modelGo = CreateTrackedGameObject("Model");
+			modelGo.transform.SetParent(stationRoot.transform, false);
+			modelGo.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+			GameObject pistonParent = CreateTrackedGameObject("Piston");
+			pistonParent.transform.SetParent(modelGo.transform, false);
+
+			MoveBetweenPointsInteractable piston = CreateMoveBetweenPoints(
+				"MovablePiston",
+				new Vector3(0f, 0f, 0.7f),
+				new Vector3(0f, 0f, -0.2333546f),
+				parent: pistonParent.transform,
+				useLocalPositions: true);
+
+			Component rotPart = CreateInfiniteRotatePart("RotatablePart", Vector3.forward, modelGo.transform);
+
+			SetField(station, "_piston", piston);
+			SetField(station, "_rotatablePart", rotPart);
+			SetField(station, "_calculator", calc);
+			SetField(calc, "_rotatableStation", station);
+			calc.Init();
+			station.Init();
+
+			Vector3[] positions =
+			{
+				new Vector3(-9.648f, 1.910f, 0.199f), // Lab2.unity actual world pos
+				new Vector3(0f, 0f, 0f),              // Spanning across Z = 0
+				new Vector3(12f, -3f, -8f)
+			};
+
+			Quaternion[] rotations =
+			{
+				Quaternion.identity,
+				Quaternion.Euler(0f, 90f, 0f),
+				Quaternion.Euler(0f, 180f, 0f),
+				Quaternion.Euler(20f, 90f, -10f)
+			};
+
+			rotPart.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+			double expectedSmoothMid = Lab2Math.CalculateSquaredSignal(1.5, 9000.0, 0.035, 90.0, isSmoothTransition: true);
+
+			foreach (Vector3 pos in positions)
+			{
+				foreach (Quaternion rot in rotations)
+				{
+					stationRoot.transform.position = pos;
+					stationRoot.transform.rotation = rot;
+
+					piston.SetDefaultPosition(0f);
+					Assert.AreEqual(0f, station.GetPistonOffset(), 1e-4f);
+
+					piston.SetDefaultPosition(1f);
+					Assert.AreEqual(0.070f, station.GetPistonOffset(), 1e-4f);
+
+					piston.SetDefaultPosition(0.5f);
+					Assert.AreEqual(0.035f, station.GetPistonOffset(), 1e-4f);
+
+					float actualSignal = calc.CalculateValue(1.5f, 9000f);
+					Assert.AreEqual((float)expectedSmoothMid, actualSignal, 5e-4f,
+						$"Lab2 signal varied under station pose pos={pos}, rot={rot.eulerAngles}");
+				}
+			}
+		}
+
+		[Test]
+		public void Lab2_RotatableStation_GetRotation_InvariantUnderArbitraryParentRotationsAndSetDefaultRotation()
+		{
+			Lab2StationRig rig = CreateLab2StationRig(initComponents: true);
+			rig.Piston.SetDefaultPosition(0.5f); // z_kz = 0.035 m
+
+			Quaternion[] parentRotations =
+			{
+				Quaternion.identity,
+				Quaternion.Euler(0f, 180f, 0f),
+				Quaternion.Euler(0f, 90f, 0f),
+				Quaternion.Euler(90f, 0f, 0f),
+				Quaternion.Euler(35f, 90f, -20f)
+			};
+
+			// Test signed inputs via SetDefaultRotation (localRotation) -> GetRotation() in [0, 360)
+			(float inputDeg, float expectedDeg)[] angleCases =
+			{
+				(0f, 0f),
+				(45f, 45f),
+				(90f, 90f),
+				(180f, 180f),
+				(270f, 270f),
+				(-90f, 270f),
+				(-45f, 315f),
+				(359f, 359f)
+			};
+
+			foreach (Quaternion parentRot in parentRotations)
+			{
+				rig.ModelParent.rotation = parentRot;
+
+				foreach ((float inputDeg, float expectedDeg) in angleCases)
+				{
+					InvokeMethod(rig.RotatablePart, "SetDefaultRotation", inputDeg);
+					float reportedDeg = rig.Station.GetRotation();
+
+					Assert.GreaterOrEqual(reportedDeg, 0f, $"GetRotation must be >= 0 for input {inputDeg}");
+					Assert.Less(reportedDeg, 360f, $"GetRotation must be < 360 for input {inputDeg}");
+					Assert.AreEqual(expectedDeg, reportedDeg, AngleTol,
+						$"Parent rot={parentRot.eulerAngles}, input={inputDeg} deg");
+
+					// Verify stepped transition signal uses reportedDeg consistently under any parent rotation
+					rig.Calculator._isConnectionSmooth = false;
+					float actualStepped = rig.Calculator.CalculateValue(1.5f, 9000f);
+					double expectedStepped = Lab2Math.CalculateSquaredSignal(1.5, 9000.0, 0.035, expectedDeg, isSmoothTransition: false);
+					Assert.AreEqual((float)expectedStepped, actualStepped, SignalTol,
+						$"Stepped signal mismatch at parent rot={parentRot.eulerAngles}, angle={expectedDeg}");
+				}
+
+				// 360 deg wraps cleanly to 0 in [0, 360)
+				InvokeMethod(rig.RotatablePart, "SetDefaultRotation", 360f);
+				float wrapped = rig.Station.GetRotation();
+				Assert.AreEqual(0f, Mathf.DeltaAngle(0f, wrapped), AngleTol);
+				InvokeMethod(rig.Station, "Update");
+				Assert.AreNotEqual("-0", rig.RotationText.text);
+			}
+		}
+
+		[Test]
+		public void Lab2_RotatableStation_InitAndConnectorSetup_SetsSteppedDefaultAndResetsTotalDeltaDistance()
+		{
+			Lab2StationRig rig = CreateLab2StationRig(initComponents: true);
+
+			// Init() calls SetDefaultValue() on BOTH smooth and stepped connectors (matching game.wasm)
+			float smoothInitDelta = GetField<float>(rig.SmoothConnector, "TotalDeltaDistance");
+			float steppedInitDelta = GetField<float>(rig.SteppedConnector, "TotalDeltaDistance");
+			Assert.Greater(smoothInitDelta, 0f, "SmoothConnector TotalDeltaDistance should be initialized at BasePoint (t=1).");
+			Assert.Greater(steppedInitDelta, 0f, "SteppedConnector TotalDeltaDistance should be initialized at BasePoint (t=1).");
+
+			// Switching to Stepped places connector at _leftPoint (t=0) and resets TotalDeltaDistance to 0
+			rig.SteppedButton.onClick.Invoke();
+			Assert.AreEqual(0f, GetField<float>(rig.SteppedConnector, "TotalDeltaDistance"), PositionTol,
+				"InsertingConnectorSetup must reset TotalDeltaDistance to 0 at _leftPoint.");
+			Assert.AreEqual(rig.SteppedConnector._leftPoint.position, rig.SteppedConnector.transform.position);
+
+			// Switching to Smooth also resets TotalDeltaDistance to 0 at _leftPoint
+			rig.SmoothButton.onClick.Invoke();
+			Assert.AreEqual(0f, GetField<float>(rig.SmoothConnector, "TotalDeltaDistance"), PositionTol,
+				"InsertingConnectorSetup must reset TotalDeltaDistance to 0 at _leftPoint.");
+			Assert.AreEqual(rig.SmoothConnector._leftPoint.position, rig.SmoothConnector.transform.position);
+		}
+
 		#endregion
 	}
 }

@@ -73,7 +73,13 @@ namespace WaveProject.PhysicsModels
 			double longitudinalOffsetMeters,
 			double baseOffsetMeters = LongitudinalSlotBaseOffsetMeters)
 		{
-			return pistonOffsetMeters + longitudinalOffsetMeters + baseOffsetMeters;
+			if (!IsFinite(pistonOffsetMeters) || !IsFinite(longitudinalOffsetMeters) || !IsFinite(baseOffsetMeters))
+			{
+				return 0.0;
+			}
+
+			double z = pistonOffsetMeters + longitudinalOffsetMeters + baseOffsetMeters;
+			return IsFinite(z) ? z : 0.0;
 		}
 
 		/// <summary>
@@ -84,7 +90,13 @@ namespace WaveProject.PhysicsModels
 			double pistonOffsetMeters,
 			double baseOffsetMeters = TransverseSlotBaseOffsetMeters)
 		{
-			return pistonOffsetMeters + baseOffsetMeters;
+			if (!IsFinite(pistonOffsetMeters) || !IsFinite(baseOffsetMeters))
+			{
+				return 0.0;
+			}
+
+			double z = pistonOffsetMeters + baseOffsetMeters;
+			return IsFinite(z) ? z : 0.0;
 		}
 
 		/// <summary>
@@ -273,7 +285,9 @@ namespace WaveProject.PhysicsModels
 			double zMeters,
 			double waveguideWavelengthMeters)
 		{
-			if (slotType == Lab1SlotType.None || !IsFinite(zMeters) || !IsFinitePositive(waveguideWavelengthMeters))
+			if ((slotType != Lab1SlotType.Longitudinal && slotType != Lab1SlotType.Transverse) ||
+				!IsFinite(zMeters) ||
+				!IsFinitePositive(waveguideWavelengthMeters))
 			{
 				return 0.0;
 			}
@@ -315,7 +329,9 @@ namespace WaveProject.PhysicsModels
 				waveguideWidthMeters,
 				speedOfLight);
 
-			if (!propagates || slotType == Lab1SlotType.None || !IsFinite(powerFactor))
+			if (!propagates ||
+				(slotType != Lab1SlotType.Longitudinal && slotType != Lab1SlotType.Transverse) ||
+				!IsFinite(powerFactor))
 			{
 				return 0.0;
 			}

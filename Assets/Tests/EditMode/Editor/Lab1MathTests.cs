@@ -604,6 +604,119 @@ namespace WaveProject.Tests.EditMode
 			});
 		}
 
+		[Test]
+		public void DistanceHelpers_NonFiniteAndOverflowInputs_ReturnZeroSafely()
+		{
+			Assert.AreEqual(0.0, Lab1Math.CalculateLongitudinalZ(double.NaN, 0.05), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateLongitudinalZ(0.02, double.PositiveInfinity), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateLongitudinalZ(0.02, 0.05, double.NegativeInfinity), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateLongitudinalZ(double.MaxValue, double.MaxValue), 0.0);
+
+			Assert.AreEqual(0.0, Lab1Math.CalculateTransverseZ(double.NaN), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateTransverseZ(double.PositiveInfinity), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateTransverseZ(0.02, double.NaN), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateTransverseZ(double.MaxValue, double.MaxValue), 0.0);
+
+			Assert.AreEqual(0.0, Lab1Math.CalculateDistanceToPiston((Lab1SlotType)99, 0.03, 0.05), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateDistanceToPiston(Lab1SlotType.Longitudinal, double.NaN, 0.05), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateDistanceToPiston(Lab1SlotType.Transverse, double.PositiveInfinity), 0.0);
+		}
+
+		[Test]
+		public void OutOfRangeEnumPhaseOverflowAndInvalidReceiverInputs_NeverReturnNaNOrInfinity()
+		{
+			const Lab1SlotType invalidSlot = (Lab1SlotType)99;
+			double lambdaG = Lab1Math.CalculateWaveguideWavelengthFromMHz(9000.0);
+
+			Assert.AreEqual(0.0, Lab1Math.CalculateFx(invalidSlot, Lab1ProbeType.Pin, 0.0115), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateFz(invalidSlot, Lab1ProbeType.Pin, 0.1, lambdaG), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateSquaredSignalTerm(1.5, 9000.0, invalidSlot, Lab1ProbeType.Pin, 0.0115, 0.1), 0.0);
+
+			// Huge coordinate causing pi*x/a or 2*pi*z/lambda_g overflow to Infinity must return 0 (never NaN)
+			Assert.AreEqual(0.0, Lab1Math.CalculateFx(Lab1SlotType.Transverse, Lab1ProbeType.Pin, 1e308), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateFx(Lab1SlotType.Transverse, Lab1ProbeType.Loop, 1e308), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateFz(Lab1SlotType.Longitudinal, Lab1ProbeType.Pin, 1e308, lambdaG), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateFz(Lab1SlotType.Longitudinal, Lab1ProbeType.Loop, 1e308, lambdaG), 0.0);
+
+			// End-to-end U_s guards: zero-set mode with invalid frequency still returns n_ун * 100
+			Assert.AreEqual(8.0, Lab1Math.CalculateReceiverSignalUs(
+				receiverOn: true, generatorOn: true, zeroOffsetOn: true,
+				generatorPowerFactor: double.NaN, receiverGain: 1.0, zeroOffset: 0.08,
+				frequencyMHz: 0.0, Lab1SlotType.Transverse, Lab1ProbeType.Pin, 0.0115, 0.43), DoubleTol);
+
+			// Non-finite zeroOffset / receiverGain or overflow -> 0 without NaN/Infinity
+			Assert.AreEqual(0.0, Lab1Math.CalculateReceiverSignalUs(
+				true, true, false, 1.0, 1.0, double.NaN, 9000.0, Lab1SlotType.Longitudinal, Lab1ProbeType.Pin, 0.0, 0.1), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateReceiverSignalUs(
+				true, true, false, 1.0, double.PositiveInfinity, 0.05, 9000.0, Lab1SlotType.Longitudinal, Lab1ProbeType.Pin, 0.0, 0.1), 0.0);
+			Assert.AreEqual(0.0, Lab1Math.CalculateReceiverSignalUs(
+				true, true, false, 2.0, 1e308, 0.05, 9000.0, Lab1SlotType.Longitudinal, Lab1ProbeType.Pin, 0.0, lambdaG * 0.25), 0.0);
+		}
+
+		[Test]
+		public void OperatingBandBoundaries_7500And10500MHz_AllFourCombinationsMatchAnalyticFormula()
+		{
+			double[] boundaryFreqsMHz = { 7500.0, 10500.0 };
+			double[] pistonOffsets = { Lab1Math.MinPistonOffsetMeters, 0.035, Lab1Math.MaxPistonOffsetMeters };
+			double[] longOffsets = { Lab1Math.MinLongitudinalCarriageOffsetMeters, 0.086, Lab1Math.MaxLongitudinalCarriageOffsetMeters };
+			double[] crossOffsets = { Lab1Math.MinTransverseCarriageOffsetMeters, 0.0115, Lab1Math.MaxTransverseCarriageOffsetMeters };
+			const double ng = 1.25;
+
+			foreach (double fMHz in boundaryFreqsMHz)
+			{
+				double lambda = 3.0e8 / (fMHz * 1.0e6);
+				double lambdaG = lambda / Math.Sqrt(1.0 - Math.Pow(lambda / (2.0 * 0.023), 2.0));
+
+				foreach (double zKz in pistonOffsets)
+				{
+					foreach (double zPrsh in longOffsets)
+					{
+						double zLong = zKz + zPrsh + 0.062;
+						double expectedPin = Math.Pow(ng * Math.Abs(Math.Sin(2.0 * Math.PI * zLong / lambdaG)), 2.0);
+						double expectedLoop = Math.Pow(ng * Math.Abs(Math.Cos(2.0 * Math.PI * zLong / lambdaG)), 2.0);
+
+						Assert.AreEqual(expectedPin, Lab1Math.CalculateSquaredSignalTerm(
+							ng, fMHz, Lab1SlotType.Longitudinal, Lab1ProbeType.Pin, 0.0, zLong), DoubleTol);
+						Assert.AreEqual(expectedLoop, Lab1Math.CalculateSquaredSignalTerm(
+							ng, fMHz, Lab1SlotType.Longitudinal, Lab1ProbeType.Loop, 0.0, zLong), DoubleTol);
+					}
+
+					double zCross = zKz + 0.421;
+					double fzCross = Math.Abs(Math.Sin(2.0 * Math.PI * zCross / lambdaG));
+					foreach (double x in crossOffsets)
+					{
+						double expectedPin = Math.Pow(ng * Math.Abs(Math.Sin(Math.PI * x / 0.023)) * fzCross, 2.0);
+						double expectedLoop = Math.Pow(ng * Math.Abs(Math.Cos(Math.PI * x / 0.023)) * fzCross, 2.0);
+
+						Assert.AreEqual(expectedPin, Lab1Math.CalculateSquaredSignalTerm(
+							ng, fMHz, Lab1SlotType.Transverse, Lab1ProbeType.Pin, x, zCross), DoubleTol);
+						Assert.AreEqual(expectedLoop, Lab1Math.CalculateSquaredSignalTerm(
+							ng, fMHz, Lab1SlotType.Transverse, Lab1ProbeType.Loop, x, zCross), DoubleTol);
+					}
+				}
+			}
+		}
+
+		[Test]
+		public void Lab1Calculation_SendXAndSendZ_SanitizeNonFiniteInputs()
+		{
+			CreateLab1CalculationRig(out Lab1Calculation calc, out CarriageStation station);
+			station.crossInsert = true;
+			station.loopInsert = false;
+
+			calc.SendX(float.NaN);
+			calc.SendZ(float.PositiveInfinity);
+			float val = calc.CalculateValue(1.5f, 9000f);
+			Assert.AreEqual(0f, val, 0f);
+			Assert.IsFalse(float.IsNaN(val) || float.IsInfinity(val));
+
+			calc.SendX(float.NegativeInfinity);
+			calc.SendZ(float.NaN);
+			val = calc.CalculateValue(1.5f, 9000f);
+			Assert.AreEqual(0f, val, 0f);
+			Assert.IsFalse(float.IsNaN(val) || float.IsInfinity(val));
+		}
+
 		#endregion
 	}
 }

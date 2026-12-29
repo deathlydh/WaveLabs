@@ -83,6 +83,8 @@ namespace WaveProject
 		[SerializeField]
 		public GameObject ReceiverWire;
 
+		private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+
 		private Sequence _animationSequence;
 
 		private bool _inProcess;
@@ -95,9 +97,26 @@ namespace WaveProject
 
 		private float polarizationAngle;
 
+		private bool _isPolarizationAngleInitialized;
+
+		private Color _cachedPowerEmissionColor = Color.black;
+
+		private bool _hasCachedPowerEmissionColor;
+
 		private InputController _inputController;
 
 		public bool IsEnable => _isEnable;
+
+		/// <summary>
+		/// Single source of truth for Lab 4 initial polarization angle theta_init in [110, 130] deg.
+		/// </summary>
+		public float InitialPolarizationAngleDeg => startPolarizationAngle;
+
+		public bool HasInitialPolarizationAngle =>
+			_isPolarizationAngleInitialized ||
+			(Lab4Math.IsFinite(startPolarizationAngle) && startPolarizationAngle > 0f);
+
+		public float CurrentAmp => _currentPower;
 
 		public void Init()
 		{
@@ -106,6 +125,7 @@ namespace WaveProject
 			startPolarizationAngle = UnityEngine.Random.Range(
 				(float)Lab4Math.MinInitialPolarizationAngleDeg,
 				(float)Lab4Math.MaxInitialPolarizationAngleDeg);
+			_isPolarizationAngleInitialized = true;
 			polarizationAngle = (float)Lab4Math.CalculatePolarizationAngleDeg(startPolarizationAngle, _currentPower);
 
 			if (_rotatableAntenna != null)
@@ -117,7 +137,11 @@ namespace WaveProject
 			if (_wireChanger != null)
 			{
 				_wireChanger.Init();
-				_wireChanger.Clicked.AddListener(OpenChangeWiresMenu);
+				if (_wireChanger.Clicked != null)
+				{
+					_wireChanger.Clicked.RemoveListener(OpenChangeWiresMenu);
+					_wireChanger.Clicked.AddListener(OpenChangeWiresMenu);
+				}
 			}
 
 			if (_changeWireUiView != null)
@@ -128,14 +152,21 @@ namespace WaveProject
 			if (_powerHandle != null)
 			{
 				_powerHandle.Init();
-				_powerHandle.SetDefaultValue(_defaultPower, 0f, _maxPower);
+				float clampedDefault = _maxPower >= _minPower
+					? Mathf.Clamp(_defaultPower, _minPower, _maxPower)
+					: _minPower;
+				_powerHandle.SetDefaultValue(clampedDefault, _minPower, _maxPower);
 			}
 
 			if (_powerToggle != null)
 			{
 				_powerToggle.Init();
 				_powerToggle.SetDefaultToggledState(false);
-				_powerToggle.Toggled.AddListener(ToggleEnabling);
+				if (_powerToggle.Toggled != null)
+				{
+					_powerToggle.Toggled.RemoveListener(ToggleEnabling);
+					_powerToggle.Toggled.AddListener(ToggleEnabling);
+				}
 			}
 
 			ToggleEnabling(false);
@@ -162,7 +193,18 @@ namespace WaveProject
 		public void Update()
 		{
 			_arrowSpeedFactor = _isEnable ? 1 : 2;
-			_currentPower = (_isEnable && _powerHandle != null) ? _powerHandle.GetValue() : 0f;
+			if (_isEnable && _powerHandle != null)
+			{
+				float handleValue = _powerHandle.GetValue();
+				_currentPower = Lab4Math.IsFinite(handleValue)
+					? Mathf.Clamp(handleValue, _minPower, _maxPower)
+					: 0f;
+			}
+			else
+			{
+				_currentPower = 0f;
+			}
+
 			polarizationAngle = (float)Lab4Math.CalculatePolarizationAngleDeg(startPolarizationAngle, _currentPower);
 
 			if (_powerText != null)
@@ -179,19 +221,50 @@ namespace WaveProject
 				return;
 			}
 
+			Material sharedMat = _powerMeshRenderer.sharedMaterial;
+			if (!_hasCachedPowerEmissionColor && sharedMat != null && sharedMat.HasProperty(EmissionColorId))
+			{
+				_cachedPowerEmissionColor = sharedMat.GetColor(EmissionColorId);
+				_hasCachedPowerEmissionColor = true;
+			}
+
+			Material mat = Application.isPlaying ? _powerMeshRenderer.material : _powerMeshRenderer.sharedMaterial;
+			if (mat == null)
+			{
+				return;
+			}
+
 			if (value)
 			{
-				_powerMeshRenderer.material.EnableKeyword("_EMISSION");
+				mat.EnableKeyword("_EMISSION");
+				if (mat.HasProperty(EmissionColorId))
+				{
+					mat.SetColor(EmissionColorId, _hasCachedPowerEmissionColor ? _cachedPowerEmissionColor : Color.white);
+				}
+
+				mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
 			}
 			else
 			{
-				_powerMeshRenderer.material.DisableKeyword("_EMISSION");
+				mat.DisableKeyword("_EMISSION");
+				if (mat.HasProperty(EmissionColorId))
+				{
+					mat.SetColor(EmissionColorId, Color.black);
+				}
+
+				mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
 			}
 		}
 
 		public float GetRotation()
 		{
-			return _rotatableAntenna != null ? _rotatableAntenna.GetRotation() : 0f;
+			if (_rotatableAntenna == null)
+			{
+				return 0f;
+			}
+
+			float rotation = _rotatableAntenna.GetRotation();
+			return Lab4Math.IsFinite(rotation) ? rotation : 0f;
 		}
 
 		public float GetPolarizationAngle()
@@ -202,20 +275,22 @@ namespace WaveProject
 
 		private IEnumerator AimForResultValue()
 		{
-			float currentValue = 0f;
+			float currentValue = _minPower;
 
 			while (true)
 			{
 				currentValue = Mathf.Lerp(currentValue, _currentPower, _arrowSpeedToTarget * _arrowSpeedFactor * Time.deltaTime);
 				if (_arrow != null)
 				{
-					_arrow.rotation = Utils.GetRotationInRange(
-						currentValue,
-						_minPower,
-						_maxPower,
-						_minPower - _arrowAngleRange,
-						_arrowAngleRange,
-						Vector3.right);
+					_arrow.localRotation = _maxPower > _minPower
+						? Utils.GetRotationInRange(
+							currentValue,
+							_minPower,
+							_maxPower,
+							-_arrowAngleRange,
+							_arrowAngleRange,
+							Vector3.right)
+						: Quaternion.Euler(Vector3.right * -_arrowAngleRange);
 				}
 
 				yield return null;

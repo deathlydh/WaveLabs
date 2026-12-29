@@ -55,8 +55,11 @@ namespace WaveProject
 			if (_piston != null)
 			{
 				_piston.Init();
-				_piston.SetDefaultPosition(0.5f);
-				_piston.SetDefaultValue();
+				if (_piston._leftPoint != null && _piston._rightPoint != null)
+				{
+					_piston.SetDefaultPosition(0.5f);
+					_piston.SetDefaultValue();
+				}
 			}
 
 			if (_rotatablePart != null)
@@ -72,7 +75,11 @@ namespace WaveProject
 			if (_smoothConnectorButton != null)
 			{
 				_smoothConnectorButton.Init();
-				_smoothConnectorButton.SetDefaultValue();
+				if (_smoothConnectorButton._leftPoint != null && _smoothConnectorButton._rightPoint != null)
+				{
+					_smoothConnectorButton.SetDefaultValue();
+				}
+
 				if (_smoothConnectorButton.Clicked != null)
 				{
 					_smoothConnectorButton.Clicked.AddListener(SelectConnector);
@@ -82,6 +89,11 @@ namespace WaveProject
 			if (_steppedConnectorButton != null)
 			{
 				_steppedConnectorButton.Init();
+				if (_steppedConnectorButton._leftPoint != null && _steppedConnectorButton._rightPoint != null)
+				{
+					_steppedConnectorButton.SetDefaultValue();
+				}
+
 				if (_steppedConnectorButton.Clicked != null)
 				{
 					_steppedConnectorButton.Clicked.AddListener(SelectConnector);
@@ -105,7 +117,13 @@ namespace WaveProject
 		{
 			if (_rotationText != null)
 			{
-				_rotationText.text = $"{MathF.Round(GetRotation())}";
+				float rounded = MathF.Round(GetRotation());
+				if (rounded == 0f)
+				{
+					rounded = 0f;
+				}
+
+				_rotationText.text = $"{rounded}";
 			}
 
 			if (_pistonText != null)
@@ -121,7 +139,8 @@ namespace WaveProject
 				return 0f;
 			}
 
-			return _rotatablePart.GetRotation();
+			float angle = _rotatablePart.GetRotation();
+			return float.IsNaN(angle) || float.IsInfinity(angle) ? 0f : angle;
 		}
 
 		public float GetPistonOffset()
@@ -131,7 +150,8 @@ namespace WaveProject
 				return 0f;
 			}
 
-			return Mathf.Abs(_piston.transform.position.z - _piston._leftPoint.position.z);
+			float distance = Vector3.Distance(_piston.transform.position, _piston._leftPoint.position);
+			return float.IsNaN(distance) || float.IsInfinity(distance) ? 0f : distance;
 		}
 
 		private void SelectConnector()
@@ -239,6 +259,8 @@ namespace WaveProject
 				connector.transform.position = connector._leftPoint.position;
 			}
 
+			connector.ResetToDefault();
+
 			if (_currentInsert != null)
 			{
 				connector._correctPoint = _currentInsert._rightPoint;
@@ -248,6 +270,7 @@ namespace WaveProject
 				}
 			}
 
+			connector.ChangingFinished -= FinishConnectorInserting;
 			connector.ChangingFinished += FinishConnectorInserting;
 		}
 
@@ -263,6 +286,7 @@ namespace WaveProject
 				_inputController.ExternSubscribe(_currentInsert);
 			}
 
+			_currentInsert.ChangingFinished -= FinishConnectorRemoving;
 			_currentInsert.ChangingFinished += FinishConnectorRemoving;
 		}
 

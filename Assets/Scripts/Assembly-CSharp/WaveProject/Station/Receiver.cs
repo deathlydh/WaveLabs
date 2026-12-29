@@ -67,6 +67,8 @@ namespace WaveProject.Station
 
 		private float _maxZeroOffsetFactor;
 
+		private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+
 		private bool _isEnable;
 
 		private bool _multiplierIsEnabled;
@@ -76,6 +78,14 @@ namespace WaveProject.Station
 		private float _zeroOffset;
 
 		private float _result;
+
+		private Color _powerEnabledEmissionColor;
+
+		private bool _powerEmissionCached;
+
+		private Color _zeroEnabledEmissionColor;
+
+		private bool _zeroEmissionCached;
 
 		public float PowerFactor { get; private set; }
 
@@ -113,9 +123,9 @@ namespace WaveProject.Station
 			_scaleFactorHandle.Init();
 			_scaleFactorHandle.SetDefaultValue(_defaultScaleFactor, 0f, _maxScaleFactor);
 
-			if (useExtraHandles)
+			_multiplierIsEnabled = useExtraHandles && _scaleMultiplierHandle != null;
+			if (_multiplierIsEnabled)
 			{
-				_multiplierIsEnabled = true;
 				_scaleMultiplierHandle.Init();
 				_scaleMultiplierHandle.SetDefaultValue(_defaultMultiplierFactor);
 			}
@@ -125,15 +135,20 @@ namespace WaveProject.Station
 
 			_zeroSwitcher.Init();
 			_zeroSwitcher.SetDefaultToggledState(false);
+			_zeroSwitcher.Toggled.RemoveListener(ToggleZeroSetter);
 			_zeroSwitcher.Toggled.AddListener(ToggleZeroSetter);
 			ToggleZeroSetter(false);
 
 			_powerSwitcher.Init();
 			_powerSwitcher.SetDefaultToggledState(false);
+			_powerSwitcher.Toggled.RemoveListener(TogglePower);
 			_powerSwitcher.Toggled.AddListener(TogglePower);
 			TogglePower(false);
 
-			calculator.Init();
+			if (calculator != null)
+			{
+				calculator.Init();
+			}
 		}
 
 		private void LoadData()
@@ -149,35 +164,57 @@ namespace WaveProject.Station
 		public void TogglePower(bool value)
 		{
 			_isEnable = value;
-			if (value)
-			{
-				_powerMeshRenderer.material.EnableKeyword("_EMISSION");
-			}
-			else
-			{
-				_powerMeshRenderer.material.DisableKeyword("_EMISSION");
-			}
-
-			if (_isEnable && _isZeroOffset)
-			{
-				_powerZeroOffsetMeshRenderer.material.EnableKeyword("_EMISSION");
-			}
-			else
-			{
-				_powerZeroOffsetMeshRenderer.material.DisableKeyword("_EMISSION");
-			}
+			SetIndicatorEmission(_powerMeshRenderer, value, ref _powerEnabledEmissionColor, ref _powerEmissionCached);
+			SetIndicatorEmission(_powerZeroOffsetMeshRenderer, _isEnable && _isZeroOffset, ref _zeroEnabledEmissionColor, ref _zeroEmissionCached);
 		}
 
 		public void ToggleZeroSetter(bool value)
 		{
 			_isZeroOffset = value;
-			if (_isEnable && value)
+			SetIndicatorEmission(_powerZeroOffsetMeshRenderer, _isEnable && value, ref _zeroEnabledEmissionColor, ref _zeroEmissionCached);
+		}
+
+		private static void SetIndicatorEmission(MeshRenderer renderer, bool enabled, ref Color cachedColor, ref bool isCached)
+		{
+			if (renderer == null)
 			{
-				_powerZeroOffsetMeshRenderer.material.EnableKeyword("_EMISSION");
+				return;
+			}
+
+			if (!isCached)
+			{
+				Material sourceMaterial = renderer.sharedMaterial;
+				cachedColor = (sourceMaterial != null && sourceMaterial.HasProperty(EmissionColorId))
+					? sourceMaterial.GetColor(EmissionColorId)
+					: Color.black;
+				isCached = true;
+			}
+
+			Material mat = Application.isPlaying ? renderer.material : renderer.sharedMaterial;
+			if (mat == null)
+			{
+				return;
+			}
+
+			if (enabled)
+			{
+				mat.EnableKeyword("_EMISSION");
+				if (mat.HasProperty(EmissionColorId))
+				{
+					mat.SetColor(EmissionColorId, cachedColor);
+				}
+
+				mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
 			}
 			else
 			{
-				_powerZeroOffsetMeshRenderer.material.DisableKeyword("_EMISSION");
+				mat.DisableKeyword("_EMISSION");
+				if (mat.HasProperty(EmissionColorId))
+				{
+					mat.SetColor(EmissionColorId, Color.black);
+				}
+
+				mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
 			}
 		}
 
@@ -204,7 +241,7 @@ namespace WaveProject.Station
 
 			_zeroOffset = _zeroOffsetHandle.GetValue();
 
-			if (Frequency == 0f)
+			if (Frequency <= 0f || float.IsNaN(Frequency) || float.IsInfinity(Frequency))
 			{
 				_result = 0f;
 				return;
@@ -215,14 +252,14 @@ namespace WaveProject.Station
 			if (_multiplierIsEnabled)
 			{
 				float multiplier = _scaleMultiplierHandle.GetValue();
-				if (multiplier != 0f)
+				if (multiplier > 0f)
 				{
 					_defaultScaleFactor /= multiplier;
 				}
 			}
 
 			float calculatedValue = calculator != null ? calculator.CalculateValue(PowerFactor, Frequency) : 0f;
-			_result = float.IsNaN(calculatedValue) ? 0f : calculatedValue * _defaultScaleFactor * 100f;
+			_result = (float.IsNaN(calculatedValue) || float.IsInfinity(calculatedValue)) ? 0f : calculatedValue * _defaultScaleFactor * 100f;
 		}
 
 		private IEnumerator AimForResultValue()
@@ -236,8 +273,15 @@ namespace WaveProject.Station
 				currentValue = Mathf.Lerp(currentValue, target, _speedToTarget * _speedFactor * Time.deltaTime);
 
 				double roundedValue = Math.Clamp(Math.Round(currentValue), minValue, 100.0);
-				_text.text = $"{roundedValue}";
-				_arrow.rotation = Utils.GetRotationInRange(currentValue, minValue, 100f, -_arrowAngleRange, _arrowAngleRange, Vector3.right);
+				if (_text != null)
+				{
+					_text.text = $"{roundedValue}";
+				}
+
+				if (_arrow != null)
+				{
+					_arrow.localRotation = Utils.GetRotationInRange(currentValue, minValue, 100f, -_arrowAngleRange, _arrowAngleRange, Vector3.right);
+				}
 
 				yield return null;
 			}

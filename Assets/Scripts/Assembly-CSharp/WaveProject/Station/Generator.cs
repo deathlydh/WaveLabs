@@ -73,9 +73,15 @@ namespace WaveProject.Station
 
 		private float _currentPower;
 
+		private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+
 		private bool _isEnable;
 
 		private bool DBhandleIsActive;
+
+		private Color _enabledEmissionColor;
+
+		private bool _emissionColorCached;
 
 		public bool IsEnable => _isEnable;
 
@@ -101,12 +107,13 @@ namespace WaveProject.Station
 
 			_powerToggle.Init();
 			_powerToggle.SetDefaultToggledState(false);
+			_powerToggle.Toggled.RemoveListener(ToggleEnabling);
 			_powerToggle.Toggled.AddListener(ToggleEnabling);
 			ToggleEnabling(false);
 
-			if (useExtraHandles)
+			DBhandleIsActive = useExtraHandles;
+			if (DBhandleIsActive)
 			{
-				DBhandleIsActive = true;
 				_DBWeakeningHandle.Init();
 				_DBWeakeningHandle.SetDefaultValue(InteractionSettings.MIN_WEAKENING, _minDBWeakening, _maxDBWeakening);
 			}
@@ -133,15 +140,15 @@ namespace WaveProject.Station
 		private void Update()
 		{
 			_currentFrequency = _isEnable
-				? Utils.RoundToIncrement(_frequencyHandle.GetValue(), _frequencyStep)
+				? Mathf.Clamp(Utils.RoundToIncrement(_frequencyHandle.GetValue(), _frequencyStep), _minFrequency, _maxFrequency)
 				: 0f;
 
 			_currentPower = (_isEnable && !DBhandleIsActive)
-				? Utils.RoundToIncrement(_powerHandle.GetValue(), _powerStep)
+				? Mathf.Clamp(Utils.RoundToIncrement(_powerHandle.GetValue(), _powerStep), 0f, _maxPower)
 				: 0f;
 
 			_currentDBWeakening = (_isEnable && DBhandleIsActive)
-				? Utils.RoundToIncrement(_DBWeakeningHandle.GetValue(), _DBWeakeningStep)
+				? Mathf.Clamp(Utils.RoundToIncrement(_DBWeakeningHandle.GetValue(), _DBWeakeningStep), _minDBWeakening, _maxDBWeakening)
 				: 0f;
 
 			SendData();
@@ -150,13 +157,50 @@ namespace WaveProject.Station
 		public void ToggleEnabling(bool value)
 		{
 			_isEnable = value;
-			if (value)
+			SetIndicatorEmission(value);
+		}
+
+		private void SetIndicatorEmission(bool enabled)
+		{
+			if (_powerMeshRenderer == null)
 			{
-				_powerMeshRenderer.material.EnableKeyword("_EMISSION");
+				return;
+			}
+
+			if (!_emissionColorCached)
+			{
+				Material sourceMaterial = _powerMeshRenderer.sharedMaterial;
+				_enabledEmissionColor = (sourceMaterial != null && sourceMaterial.HasProperty(EmissionColorId))
+					? sourceMaterial.GetColor(EmissionColorId)
+					: Color.black;
+				_emissionColorCached = true;
+			}
+
+			Material mat = Application.isPlaying ? _powerMeshRenderer.material : _powerMeshRenderer.sharedMaterial;
+			if (mat == null)
+			{
+				return;
+			}
+
+			if (enabled)
+			{
+				mat.EnableKeyword("_EMISSION");
+				if (mat.HasProperty(EmissionColorId))
+				{
+					mat.SetColor(EmissionColorId, _enabledEmissionColor);
+				}
+
+				mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
 			}
 			else
 			{
-				_powerMeshRenderer.material.DisableKeyword("_EMISSION");
+				mat.DisableKeyword("_EMISSION");
+				if (mat.HasProperty(EmissionColorId))
+				{
+					mat.SetColor(EmissionColorId, Color.black);
+				}
+
+				mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
 			}
 		}
 

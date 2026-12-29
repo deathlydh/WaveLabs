@@ -223,6 +223,125 @@ namespace WaveProject.Tests.EditMode
 		}
 
 		[Test]
+		public void Utils_GetSignedAngleAroundAxis_AllAxesFullRangeAndDoubleCover()
+		{
+			Vector3[] axes =
+			{
+				Vector3.right,
+				Vector3.up,
+				Vector3.forward,
+				Vector3.left,
+				Vector3.down,
+				Vector3.back
+			};
+			float[] angles = { -179f, -150f, -120f, -90f, -45f, -1f, 0f, 1f, 45f, 90f, 120f, 150f, 179f, 180f };
+
+			foreach (Vector3 axis in axes)
+			{
+				foreach (float expected in angles)
+				{
+					Quaternion q = Quaternion.AngleAxis(expected, axis);
+					float extracted = Utils.GetSignedAngleAroundAxis(q, axis);
+					Assert.AreEqual(expected, extracted, 1e-2f, $"Axis {axis}, angle {expected}");
+
+					// Quaternion double-cover (-q represents the same 3D orientation as q).
+					// At +/-180 deg, +180 and -180 represent the identical half-turn.
+					Quaternion negated = new Quaternion(-q.x, -q.y, -q.z, -q.w);
+					float extractedNeg = Utils.GetSignedAngleAroundAxis(negated, axis);
+					if (Mathf.Approximately(Mathf.Abs(expected), 180f))
+					{
+						Assert.AreEqual(180f, Mathf.Abs(extractedNeg), 1e-2f, $"Axis {axis}, negated half-turn");
+					}
+					else
+					{
+						Assert.AreEqual(expected, extractedNeg, 1e-2f, $"Axis {axis}, negated angle {expected}");
+					}
+				}
+			}
+
+			// Degenerate zero axis or zero quaternion must return 0 without NaN
+			Assert.AreEqual(0f, Utils.GetSignedAngleAroundAxis(Quaternion.Euler(45f, 0f, 0f), Vector3.zero), 1e-5f);
+			Assert.AreEqual(0f, Utils.GetSignedAngleAroundAxis(new Quaternion(0f, 0f, 0f, 0f), Vector3.right), 1e-5f);
+		}
+
+		[Test]
+		public void Utils_GetValueByRotationInRange_AllAxesAndFullSignedRange()
+		{
+			Vector3[] axes = { Vector3.right, Vector3.up, Vector3.forward };
+			float[] testAngles = { -175f, -120f, -90f, -45f, 0f, 45f, 90f, 120f, 175f };
+
+			foreach (Vector3 axis in axes)
+			{
+				// Full [-180, 180] range
+				foreach (float angle in testAngles)
+				{
+					Quaternion q = Quaternion.AngleAxis(angle, axis);
+					float expected = Utils.Remap(angle, -180f, 180f, -10f, 10f);
+					float actual = Utils.GetValueByRotationInRange(q, -180f, 180f, -10f, 10f, axis);
+					Assert.AreEqual(expected, actual, 1e-2f, $"Axis {axis}, angle {angle}");
+				}
+
+				// Round-trip with GetRotationInRange for Generator frequency [7500, 10500]
+				foreach (float freq in new[] { 7500f, 8000f, 9000f, 9750f, 10500f })
+				{
+					Quaternion q = Utils.GetRotationInRange(freq, 7500f, 10500f, -90f, 90f, axis);
+					float roundTrip = Utils.GetValueByRotationInRange(q, -90f, 90f, 7500f, 10500f, axis);
+					Assert.AreEqual(freq, roundTrip, 1e-1f, $"Frequency round-trip on axis {axis} for {freq}");
+				}
+			}
+		}
+
+		[Test]
+		public void Utils_GetValueByRotationInRange_IgnoresOrthogonalAxesAndWorksUnderRotatedParents()
+		{
+			// Pure rotation on an orthogonal axis must yield 0 deg (midpoint = 50), not eulerAngles.magnitude!
+			Assert.AreEqual(50f, Utils.GetValueByRotationInRange(Quaternion.Euler(0f, 90f, 0f), -90f, 90f, 0f, 100f, Vector3.right), 1e-3f);
+			Assert.AreEqual(50f, Utils.GetValueByRotationInRange(Quaternion.Euler(0f, 0f, 90f), -90f, 90f, 0f, 100f, Vector3.right), 1e-3f);
+			Assert.AreEqual(50f, Utils.GetValueByRotationInRange(Quaternion.Euler(90f, 0f, 0f), -90f, 90f, 0f, 100f, Vector3.up), 1e-3f);
+			Assert.AreEqual(50f, Utils.GetValueByRotationInRange(Quaternion.Euler(90f, 0f, 0f), -90f, 90f, 0f, 100f, Vector3.forward), 1e-3f);
+
+			// Twist around X composed with orthogonal Y swing extracts the X twist accurately
+			Quaternion swingY90 = Quaternion.AngleAxis(90f, Vector3.up);
+			Quaternion twistX45 = Quaternion.AngleAxis(45f, Vector3.right);
+			Quaternion twistXNeg60 = Quaternion.AngleAxis(-60f, Vector3.right);
+			Assert.AreEqual(75f, Utils.GetValueByRotationInRange(swingY90 * twistX45, -90f, 90f, 0f, 100f, Vector3.right), 1e-2f);
+			Assert.AreEqual(75f, Utils.GetValueByRotationInRange(twistX45 * swingY90, -90f, 90f, 0f, 100f, Vector3.right), 1e-2f);
+			Assert.AreEqual(Utils.Remap(-60f, -90f, 90f, 0f, 100f), Utils.GetValueByRotationInRange(swingY90 * twistXNeg60, -90f, 90f, 0f, 100f, Vector3.right), 1e-2f);
+
+			// Hierarchy check with rotated parents (90 deg, 180 deg, arbitrary) using localRotation
+			GameObject parent = new GameObject("RotatedParentTest");
+			GameObject child = new GameObject("KnobChildTest");
+			try
+			{
+				child.transform.SetParent(parent.transform, false);
+				Quaternion[] parentRotations =
+				{
+					Quaternion.Euler(0f, 90f, 0f),
+					Quaternion.Euler(0f, 180f, 0f),
+					Quaternion.Euler(90f, 0f, 0f),
+					Quaternion.Euler(180f, 0f, 0f),
+					Quaternion.Euler(35f, 135f, -60f)
+				};
+				Vector3[] axes = { Vector3.right, Vector3.up, Vector3.forward };
+
+				foreach (Quaternion pRot in parentRotations)
+				{
+					parent.transform.rotation = pRot;
+					foreach (Vector3 axis in axes)
+					{
+						child.transform.localRotation = Utils.GetRotationInRange(8250f, 7500f, 10500f, -90f, 90f, axis);
+						float value = Utils.GetValueByRotationInRange(child.transform.localRotation, -90f, 90f, 7500f, 10500f, axis);
+						Assert.AreEqual(8250f, value, 1e-1f, $"Parent {pRot.eulerAngles}, axis {axis}");
+					}
+				}
+			}
+			finally
+			{
+				UnityEngine.Object.DestroyImmediate(parent);
+			}
+		}
+
+		[Test]
 		public void Utils_UnitConversions_ExactFactors()
 		{
 			Assert.AreEqual(0f, Utils.DegreeToRadians(0f), 1e-6f);

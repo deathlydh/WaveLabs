@@ -49,24 +49,55 @@ namespace WaveProject.Utility
 
 		public static Quaternion GetRotationInRange(float currentValue, float in1, float in2, float minAngleRange, float maxAngleRange, Vector3 rotationAxis)
 		{
+			if (rotationAxis.sqrMagnitude < 1e-12f)
+			{
+				return Quaternion.identity;
+			}
+
 			float angle = Mathf.Clamp(Remap(currentValue, in1, in2, minAngleRange, maxAngleRange), minAngleRange, maxAngleRange);
-			return Quaternion.Euler(rotationAxis * angle);
+			return Quaternion.AngleAxis(angle, rotationAxis.normalized);
 		}
 
 		public static Quaternion GetRotationForState(float currentState, float stateAngle, Vector3 rotationAxis)
 		{
+			if (rotationAxis.sqrMagnitude < 1e-12f)
+			{
+				return Quaternion.identity;
+			}
+
 			float angle = stateAngle * 2f * currentState + stateAngle - 90f;
-			return Quaternion.Euler(rotationAxis * angle);
+			return Quaternion.AngleAxis(angle, rotationAxis.normalized);
+		}
+
+		public static float GetSignedAngleAroundAxis(Quaternion rotation, Vector3 rotationAxis)
+		{
+			if (rotationAxis.sqrMagnitude < 1e-12f)
+			{
+				return 0f;
+			}
+
+			Vector3 axis = rotationAxis.normalized;
+			float projectedSin = rotation.x * axis.x + rotation.y * axis.y + rotation.z * axis.z;
+			float w = rotation.w;
+
+			if (projectedSin * projectedSin + w * w < 1e-12f)
+			{
+				return 0f;
+			}
+
+			if (w < -1e-6f)
+			{
+				projectedSin = -projectedSin;
+				w = -w;
+			}
+
+			float angle = 2f * Mathf.Atan2(projectedSin, w) * Mathf.Rad2Deg;
+			return Mathf.Clamp(angle, -180f, 180f);
 		}
 
 		public static float GetValueByRotationInRange(Quaternion rotation, float minAngleRange, float maxAngleRange, float to1, float to2, Vector3 rotationAxis)
 		{
-			float angle = rotation.eulerAngles.magnitude;
-			if (angle > 180f)
-			{
-				angle -= 360f;
-			}
-
+			float angle = GetSignedAngleAroundAxis(rotation, rotationAxis);
 			angle = Mathf.Clamp(angle, minAngleRange, maxAngleRange);
 			return Remap(angle, minAngleRange, maxAngleRange, to1, to2);
 		}

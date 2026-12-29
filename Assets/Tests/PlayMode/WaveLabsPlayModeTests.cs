@@ -1283,5 +1283,333 @@ namespace WaveProject.Tests.PlayMode
 		}
 
 		#endregion
+
+		#region 8. P9 (PowerToggle / FreqHandler / Rotated Parents) & P8 (Lab4 80 dB / MultiplierHandle x1)
+
+		[UnityTest]
+		public IEnumerator P9_AllFourLabs_PowerToggleEmission_And_FreqHandlerDragUpdate()
+		{
+			int emissionColorId = Shader.PropertyToID("_EmissionColor");
+			string[] labScenes = { "Lab1", "Lab2", "Lab3", "Lab4" };
+
+			foreach (string sceneName in labScenes)
+			{
+				yield return LoadSceneAndTick(sceneName, 5);
+
+				object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+				object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+				object powerToggle = GetField<object>(generator, "_powerToggle");
+				MeshRenderer powerLamp = GetField<MeshRenderer>(generator, "_powerMeshRenderer");
+				object freqHandle = GetField<object>(generator, "_frequencyHandle");
+				TMP_Text textFrequency = GetField<TMP_Text>(generator, "_textFrequency");
+
+				Assert.IsNotNull(powerToggle, $"{sceneName}: Generator._powerToggle is null.");
+				Assert.IsNotNull(powerLamp, $"{sceneName}: Generator._powerMeshRenderer is null.");
+				Assert.IsNotNull(freqHandle, $"{sceneName}: Generator._frequencyHandle is null.");
+				Assert.IsNotNull(textFrequency, $"{sceneName}: Generator._textFrequency is null.");
+
+				// 1. Initial boot state: Generator OFF, _EMISSION disabled & Color.black, display shows 0
+				Assert.IsFalse(GetField<bool>(generator, "_isEnable"), $"{sceneName}: Generator must start OFF.");
+				Material lampMat = powerLamp.material;
+				Assert.IsFalse(lampMat.IsKeywordEnabled("_EMISSION"), $"{sceneName}: Power lamp _EMISSION must start OFF.");
+				if (lampMat.HasProperty(emissionColorId))
+				{
+					Assert.AreEqual(Color.black, lampMat.GetColor(emissionColorId), $"{sceneName}: Power lamp _EmissionColor must be black when OFF.");
+				}
+
+				Assert.AreEqual(MaterialGlobalIlluminationFlags.EmissiveIsBlack, lampMat.globalIlluminationFlags, $"{sceneName}: GI flags must be EmissiveIsBlack when OFF.");
+				Assert.AreEqual("0", textFrequency.text.Trim(), $"{sceneName}: Frequency readout must be 0 when Generator is OFF.");
+
+				// 2. Click PowerToggle via real CustomUpdate(Vector2.zero) -> turns Generator ON & lights HDR lamp
+				InvokeMethod(powerToggle, "CustomUpdate", Vector2.zero);
+				yield return null;
+				yield return null;
+
+				Assert.IsTrue(GetField<bool>(generator, "_isEnable"), $"{sceneName}: PowerToggle click must enable Generator.");
+				lampMat = powerLamp.material;
+				Assert.IsTrue(lampMat.IsKeywordEnabled("_EMISSION"), $"{sceneName}: Power lamp _EMISSION must be enabled when ON.");
+				if (lampMat.HasProperty(emissionColorId))
+				{
+					Color onColor = lampMat.GetColor(emissionColorId);
+					Assert.Greater(onColor.r + onColor.g + onColor.b, 1f, $"{sceneName}: Power lamp _EmissionColor must restore bright HDR color when ON.");
+				}
+
+				Assert.AreEqual(MaterialGlobalIlluminationFlags.RealtimeEmissive, lampMat.globalIlluminationFlags, $"{sceneName}: GI flags must be RealtimeEmissive when ON.");
+				Assert.IsTrue(float.TryParse(textFrequency.text.Trim(), out float initialOnFreq),
+					$"{sceneName}: _textFrequency '{textFrequency.text}' must parse to a number when ON.");
+				Assert.GreaterOrEqual(initialOnFreq, 7500f, $"{sceneName}: Enabled frequency must be >= 7500 MHz (not 0).");
+				Assert.LessOrEqual(initialOnFreq, 10500f, $"{sceneName}: Enabled frequency must be <= 10500 MHz.");
+				Assert.AreEqual(initialOnFreq, GetProperty<float>(receiver, "Frequency"), 0.5f, $"{sceneName}: Receiver.Frequency must match _textFrequency.");
+
+				// 3. Real drag of FreqHandler via CustomUpdate(delta) up to 10500 MHz and down to 7500 MHz
+				float sensitivity = GetField<float>(freqHandle, "Sensitivity");
+				Assert.Greater(sensitivity, 0f, $"{sceneName}: FreqHandler Sensitivity must be > 0.");
+				float stepDelta = (1f / sensitivity) * 0.125f;
+
+				var distinctUpFreqs = new HashSet<int>();
+				float prevFreq = initialOnFreq;
+				for (int step = 0; step < 10; step++)
+				{
+					InvokeMethod(freqHandle, "CustomUpdate", new Vector2(stepDelta, stepDelta));
+					yield return null;
+					yield return null;
+
+					Assert.IsTrue(float.TryParse(textFrequency.text.Trim(), out float fUp),
+						$"{sceneName}: _textFrequency '{textFrequency.text}' unparseable during upward drag.");
+					Assert.GreaterOrEqual(fUp, prevFreq - 0.1f, $"{sceneName}: Upward drag must not decrease frequency.");
+					Assert.GreaterOrEqual(fUp, 7500f);
+					Assert.LessOrEqual(fUp, 10500f);
+					Assert.AreEqual(fUp, GetProperty<float>(receiver, "Frequency"), 0.5f);
+					distinctUpFreqs.Add(Mathf.RoundToInt(fUp));
+					prevFreq = fUp;
+				}
+
+				Assert.GreaterOrEqual(distinctUpFreqs.Count, 3, $"{sceneName}: Dragging FreqHandler up must sweep smoothly through multiple frequencies.");
+				Assert.AreEqual(10500f, prevFreq, 15f, $"{sceneName}: Dragging FreqHandler to top must reach 10500 MHz.");
+
+				var distinctDownFreqs = new HashSet<int>();
+				for (int step = 0; step < 10; step++)
+				{
+					InvokeMethod(freqHandle, "CustomUpdate", new Vector2(-stepDelta, -stepDelta));
+					yield return null;
+					yield return null;
+
+					Assert.IsTrue(float.TryParse(textFrequency.text.Trim(), out float fDown),
+						$"{sceneName}: _textFrequency '{textFrequency.text}' unparseable during downward drag.");
+					Assert.LessOrEqual(fDown, prevFreq + 0.1f, $"{sceneName}: Downward drag must not increase frequency.");
+					Assert.GreaterOrEqual(fDown, 7500f);
+					Assert.LessOrEqual(fDown, 10500f);
+					Assert.AreEqual(fDown, GetProperty<float>(receiver, "Frequency"), 0.5f);
+					distinctDownFreqs.Add(Mathf.RoundToInt(fDown));
+					prevFreq = fDown;
+				}
+
+				Assert.GreaterOrEqual(distinctDownFreqs.Count, 5, $"{sceneName}: Dragging FreqHandler down must sweep smoothly across 10500..7500 MHz.");
+				Assert.AreEqual(7500f, prevFreq, 15f, $"{sceneName}: Dragging FreqHandler to bottom must reach 7500 MHz.");
+
+				// 4. Click PowerToggle again -> turns Generator OFF, disables _EMISSION, clears _EmissionColor, resets readout to 0
+				InvokeMethod(powerToggle, "CustomUpdate", Vector2.zero);
+				yield return null;
+				yield return null;
+
+				Assert.IsFalse(GetField<bool>(generator, "_isEnable"), $"{sceneName}: Second PowerToggle click must disable Generator.");
+				lampMat = powerLamp.material;
+				Assert.IsFalse(lampMat.IsKeywordEnabled("_EMISSION"), $"{sceneName}: Power lamp _EMISSION must turn OFF.");
+				if (lampMat.HasProperty(emissionColorId))
+				{
+					Assert.AreEqual(Color.black, lampMat.GetColor(emissionColorId), $"{sceneName}: Power lamp _EmissionColor must return to black when OFF.");
+				}
+
+				Assert.AreEqual(MaterialGlobalIlluminationFlags.EmissiveIsBlack, lampMat.globalIlluminationFlags);
+				Assert.AreEqual("0", textFrequency.text.Trim(), $"{sceneName}: Frequency readout must return to 0 when Generator turns OFF.");
+				Assert.AreEqual(0f, GetProperty<float>(receiver, "Frequency"), 1e-4f);
+			}
+
+			AssertNoCapturedErrors("P9_AllFourLabs_PowerToggleEmission_And_FreqHandlerDragUpdate");
+		}
+
+		[UnityTest]
+		public IEnumerator P9_RotateAndInfiniteRotate_WorkIdenticallyUnder90And180RotatedParents()
+		{
+			Quaternion[] parentRotations =
+			{
+				Quaternion.Euler(0f, 90f, 0f),
+				Quaternion.Euler(0f, 180f, 0f),
+				Quaternion.Euler(15f, 90f, -10f)
+			};
+
+			// 1. Lab3: RotateInteractable (Generator.FreqHandler) + InfiniteRotateInteractable (ReceivingAntenna._rotatePart)
+			yield return LoadSceneAndTick("Lab3", 5);
+
+			Component generatorComp = (Component)FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			Component antennaComp = (Component)FindSingleRuntimeObject("WaveProject.Station.ReceivingAntenna");
+
+			object freqHandle = GetField<object>(generatorComp, "_frequencyHandle");
+			object powerToggle = GetField<object>(generatorComp, "_powerToggle");
+			object hornRotate = GetField<object>(antennaComp, "_rotatePart");
+			float freqSens = GetField<float>(freqHandle, "Sensitivity");
+
+			InvokeMethod(powerToggle, "CustomUpdate", Vector2.zero);
+			yield return null;
+
+			foreach (Quaternion parentRot in parentRotations)
+			{
+				generatorComp.transform.rotation = parentRot;
+				antennaComp.transform.rotation = parentRot;
+
+				// RotateInteractable: SetDefaultValue + CustomUpdate drag under rotated parent
+				InvokeMethod(freqHandle, "SetDefaultValue", 8500f, 7500f, 10500f);
+				yield return null;
+				Assert.AreEqual(8500f, (float)InvokeMethod(freqHandle, "GetValue"), 5f,
+					$"Lab3 FreqHandler.GetValue broke under parent rotation {parentRot.eulerAngles}.");
+				Assert.AreEqual(8500f, GetProperty<float>(receiver, "Frequency"), 15f,
+					$"Lab3 Receiver.Frequency broke under parent rotation {parentRot.eulerAngles}.");
+
+				float halfRangeDelta = (1f / freqSens) * 0.25f; // +750 MHz -> ~9250 MHz
+				InvokeMethod(freqHandle, "CustomUpdate", new Vector2(halfRangeDelta, halfRangeDelta));
+				yield return null;
+				Assert.AreEqual(9250f, (float)InvokeMethod(freqHandle, "GetValue"), 10f,
+					$"Lab3 FreqHandler.CustomUpdate broke under parent rotation {parentRot.eulerAngles}.");
+
+				// InfiniteRotateInteractable: SetDefaultRotation + CustomUpdate drag under rotated parent
+				foreach (float deg in new[] { 0f, 45f, 90f, 180f, 270f, 330f })
+				{
+					InvokeMethod(hornRotate, "SetDefaultRotation", deg);
+					float reported = (float)InvokeMethod(antennaComp, "GetRotation");
+					Assert.AreEqual(deg, reported, 0.25f,
+						$"Lab3 ReceivingAntenna.GetRotation broke at {deg} deg under parent rotation {parentRot.eulerAngles}.");
+				}
+
+				InvokeMethod(hornRotate, "SetDefaultRotation", 350f);
+				InvokeMethod(hornRotate, "CustomUpdate", new Vector2(25f, 25f));
+				float wrappedAngle = (float)InvokeMethod(antennaComp, "GetRotation");
+				Assert.AreEqual(15f, wrappedAngle, 0.5f,
+					$"Lab3 InfiniteRotateInteractable wrap-around broke under parent rotation {parentRot.eulerAngles}.");
+			}
+
+			// 2. Lab4: InfiniteRotateInteractable (PowerUnit._rotatableAntenna) + StateRotateInteractable (Receiver.MultiplierHandle)
+			yield return LoadSceneAndTick("Lab4", 5);
+
+			Component powerUnitComp = (Component)FindSingleRuntimeObject("WaveProject.PowerUnit");
+			Component receiverComp = (Component)FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			object lab4Antenna = GetField<object>(powerUnitComp, "_rotatableAntenna");
+			object multHandle = GetField<object>(receiverComp, "_scaleMultiplierHandle");
+
+			foreach (Quaternion parentRot in parentRotations)
+			{
+				powerUnitComp.transform.rotation = parentRot;
+				receiverComp.transform.rotation = parentRot;
+
+				foreach (float deg in new[] { 0f, 90f, 180f, 270f })
+				{
+					InvokeMethod(lab4Antenna, "SetDefaultRotation", deg);
+					float reported = (float)InvokeMethod(powerUnitComp, "GetRotation");
+					Assert.AreEqual(deg, reported, 0.25f,
+						$"Lab4 PowerUnit.GetRotation broke at {deg} deg under parent rotation {parentRot.eulerAngles}.");
+				}
+
+				foreach (float multValue in new[] { 1f, 10f, 100f })
+				{
+					InvokeMethod(multHandle, "SetDefaultValue", multValue);
+					Assert.AreEqual(multValue, (float)InvokeMethod(multHandle, "GetValue"), 1e-4f,
+						$"Lab4 MultiplierHandle broke for x{multValue} under parent rotation {parentRot.eulerAngles}.");
+				}
+			}
+
+			AssertNoCapturedErrors("P9_RotateAndInfiniteRotate_WorkIdenticallyUnder90And180RotatedParents");
+		}
+
+		[UnityTest]
+		public IEnumerator P8_Lab4_MultiplierStartsAtX1_And80DbDropsSignalNearZeroAcrossAllModes()
+		{
+			yield return LoadSceneAndTick("Lab4", 5);
+
+			object powerUnit = FindSingleRuntimeObject("WaveProject.PowerUnit");
+			object calculator = FindSingleRuntimeObject("WaveProject.Lab4Calculation");
+			object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+
+			// 1. Verify A3 / P8 default MultiplierHandle state IMMEDIATELY on scene start (before touching controls)
+			Component multiplierComp = GetField<Component>(receiver, "_scaleMultiplierHandle");
+			Assert.IsNotNull(multiplierComp, "Lab4 Receiver._scaleMultiplierHandle must be assigned.");
+			int initialState = GetField<int>(multiplierComp, "currentState");
+			float initialMultiplier = (float)InvokeMethod(multiplierComp, "GetValue");
+			Vector3 multAxis = GetProperty<Vector3>(multiplierComp, "ExitAxis");
+			float initialAngleDeg = (float)InvokeStatic(
+				"WaveProject.Utility.Utils",
+				"GetSignedAngleAroundAxis",
+				multiplierComp.transform.localRotation,
+				multAxis);
+
+			Assert.AreEqual(0, initialState, "Lab4 MultiplierHandle must start at state index 0 (x1), NOT index 1 (x10).");
+			Assert.AreEqual(1f, initialMultiplier, 1e-4f, "Lab4 MultiplierHandle initial value must be x1 (1.0).");
+			Assert.AreEqual(-72f, initialAngleDeg, 0.5f, "Lab4 MultiplierHandle initial local rotation must align with X1 (-72 deg) on panel.");
+
+			// 2. Enable Generator, Receiver (max gain n_p = 2.0 worst-case), PowerUnit (I = 0.5 A), align horn to peak (theta == beta)
+			object freqHandle = GetField<object>(generator, "_frequencyHandle");
+			object dbHandle = GetField<object>(generator, "_DBWeakeningHandle");
+			object scaleHandle = GetField<object>(receiver, "_scaleFactorHandle");
+			object powerHandle = GetField<object>(powerUnit, "_powerHandle");
+			object antennaHandle = GetField<object>(powerUnit, "_rotatableAntenna");
+
+			InvokeMethod(freqHandle, "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(scaleHandle, "SetDefaultValue", 2f, 0f, 2f);
+			InvokeMethod(powerHandle, "SetDefaultValue", 0.5f, 0f, 1f);
+
+			InvokeMethod(generator, "ToggleEnabling", true);
+			InvokeMethod(receiver, "TogglePower", true);
+			InvokeMethod(receiver, "ToggleZeroSetter", false);
+			InvokeMethod(powerUnit, "ToggleEnabling", true);
+			yield return null;
+			yield return null;
+
+			float betaPeak = (float)InvokeMethod(powerUnit, "GetPolarizationAngle");
+			InvokeMethod(antennaHandle, "SetDefaultRotation", betaPeak);
+			yield return null;
+
+			float actualGain = GetField<float>(receiver, "_defaultScaleFactor");
+			float actualZeroOffset = GetField<float>(receiver, "_zeroOffset");
+			float gammaDb = GetProperty<float>(calculator, "FerriteAttenuationDiffDb");
+			Assert.AreEqual(2f, actualGain, 0.05f, "Expected max receiver gain n_p = 2.0 for worst-case P8 check.");
+			Assert.GreaterOrEqual(actualZeroOffset, 4f);
+			Assert.LessOrEqual(actualZeroOffset, 15f);
+
+			// 3. Exhaustive matrix: Forward & Reversed x {x1, x10, x100} x {20, 40, 60, 80 dB}
+			float[] dbSteps = { 20f, 40f, 60f, 80f };
+			float[] multipliers = { 1f, 10f, 100f };
+
+			foreach (bool reversed in new[] { false, true })
+			{
+				SetField(calculator, "reversed", reversed);
+
+				foreach (float nx in multipliers)
+				{
+					InvokeMethod(multiplierComp, "SetDefaultValue", nx);
+					Assert.AreEqual(nx, (float)InvokeMethod(multiplierComp, "GetValue"), 1e-4f);
+
+					float prevSignal = float.PositiveInfinity;
+					foreach (float db in dbSteps)
+					{
+						InvokeMethod(dbHandle, "SetDefaultValue", db, 20f, 80f);
+						yield return null;
+						yield return null;
+
+						float actualDb = GetProperty<float>(receiver, "PowerFactor");
+						Assert.AreEqual(db, actualDb, 1.0f, $"Generator dB mismatch at target {db} dB.");
+
+						float thetaDeg = (float)InvokeMethod(powerUnit, "GetRotation");
+						double expectedSq = (double)InvokeStatic(
+							"WaveProject.PhysicsModels.Lab4Math",
+							"CalculateSignalSquared",
+							(double)actualDb, (double)thetaDeg, (double)betaPeak, (double)gammaDb, reversed);
+						float expectedSignal = (float)(expectedSq * (actualGain / nx) * 100.0);
+						float actualSignal = GetField<float>(receiver, "_result");
+
+						Assert.IsFalse(float.IsNaN(actualSignal) || float.IsInfinity(actualSignal),
+							$"Lab4 _result invalid at reversed={reversed}, nx={nx}, db={db}.");
+						Assert.AreEqual(expectedSignal, actualSignal, Mathf.Max(0.25f, expectedSignal * 0.02f),
+							$"Lab4 _result mismatch at reversed={reversed}, nx={nx}, db={db} (gamma={gammaDb:F2} dB).");
+						Assert.LessOrEqual(actualSignal, prevSignal + 1e-3f,
+							$"Lab4 signal must decrease monotonically with dB at reversed={reversed}, nx={nx}, db={db}.");
+						prevSignal = actualSignal;
+
+						if (Mathf.Approximately(db, 80f))
+						{
+							// P8 core guarantee: at 80 dB (U_g = 0.01, U_g^2 = 1e-4), signal drops near 0 and NEVER pegs at 100
+							float maxAllowedSignal = reversed ? (2.1f / nx) : (0.05f / nx);
+							Assert.LessOrEqual(actualSignal, maxAllowedSignal,
+								$"P8 FAILURE: At 80 dB (reversed={reversed}, nx={nx}, n_p={actualGain:F2}), signal _result={actualSignal:F4} exceeded {maxAllowedSignal:F4}.");
+							Assert.Less(actualSignal + actualZeroOffset, 20f,
+								$"P8 FAILURE: Total meter reading at 80 dB ({actualSignal + actualZeroOffset:F2}) must never peg near 100.");
+						}
+					}
+				}
+			}
+
+			AssertNoCapturedErrors("P8_Lab4_MultiplierStartsAtX1_And80DbDropsSignalNearZeroAcrossAllModes");
+		}
+
+		#endregion
 	}
 }

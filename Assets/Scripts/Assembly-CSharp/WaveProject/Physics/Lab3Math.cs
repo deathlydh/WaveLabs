@@ -21,9 +21,9 @@ namespace WaveProject.PhysicsModels
 
 		/// <summary>
 		/// Polarization inclination angle beta (in radians) for an empty waveguide section.
-		/// Verified against EmptyPhaseShiftPlate in game.wasm (Utils.DegreeToRadians(0f) = 0 rad),
-		/// corresponding to vertical linear polarization of the unperturbed H10 wave when horn angle
-		/// theta is measured from vertical upwards.
+		/// Verified against EmptyPhaseShiftPlate in game.wasm (Utils.DegreeToRadians(0f) = 0 rad)
+		/// and Lab3.unity horn geometry (narrow wall / E-field vertical upward at theta = 0 deg).
+		/// Matches the l -&gt; 0 (A = 1, psi = 0) limit of ComputeInclinationAngle(1, 0) = 0 rad.
 		/// </summary>
 		public const double EmptyPlateInclinationAngleRadians = 0.0;
 
@@ -527,12 +527,15 @@ namespace WaveProject.PhysicsModels
 		}
 
 		/// <summary>
-		/// Major-axis inclination angle beta (radians) of the polarization ellipse:
-		/// beta = 0.5 * atan2(2 * A * cos(psi), A^2 - 1).
-		/// Smooth across A -&gt; 1 (for psi = 0, A = 1 =&gt; beta = +pi/4 = +45 deg), avoids division by zero,
-		/// and selects the physical major-axis quadrant for all A in [0, 1].
+		/// Major-axis inclination angle beta_plate (radians) of the polarization ellipse in the
+		/// 45-degree-tilted square-waveguide / plate eigen-frame (x, y), where E_x has amplitude A
+		/// (perturbed mode) and E_y has amplitude 1 (unperturbed mode), with phase shift psi = phi_x - phi_y:
+		/// beta_plate = 0.5 * atan2(2 * A * cos(psi), A^2 - 1).
+		/// Unlike 1-argument Math.Atan((2*A*cos(psi)) / (A^2 - 1)), atan2 avoids division by zero at A = 1
+		/// and selects the true major-axis quadrant when A &lt; 1 (A^2 - 1 &lt; 0) instead of the orthogonal minor axis.
+		/// In this frame the incident vertical wave (A = 1, psi = 0) lies at +pi/4 (+45 deg).
 		/// </summary>
-		public static double ComputeInclinationAngle(double amplitudeA, double phaseShiftRadians)
+		public static double ComputeInclinationAnglePlateFrame(double amplitudeA, double phaseShiftRadians)
 		{
 			if (!IsFinite(amplitudeA) || !IsFinite(phaseShiftRadians))
 			{
@@ -541,6 +544,38 @@ namespace WaveProject.PhysicsModels
 
 			double y = 2.0 * amplitudeA * Math.Cos(phaseShiftRadians);
 			double x = amplitudeA * amplitudeA - 1.0;
+			if (x == 0.0 && y == 0.0)
+			{
+				return 0.0;
+			}
+
+			return 0.5 * Math.Atan2(y, x);
+		}
+
+		/// <summary>
+		/// Major-axis inclination angle beta (radians) of the polarization ellipse in the lab / receiving-horn
+		/// frame, where horn angle theta is measured from vertical upward (matching Lab3.unity and
+		/// EmptyPhaseShiftPlate beta = 0 rad).
+		/// Because the square waveguide and phase-shift plate eigen-axes (x, y) are rotated 45 deg relative
+		/// to vertical (incident vertical E = (x_hat + y_hat) / sqrt(2) lies at +45 deg in the plate frame),
+		/// converting beta_plate to the vertical frame subtracts pi/4:
+		///   beta = beta_plate - pi/4 = 0.5 * atan2(2*A*cos(psi), A^2 - 1) - pi/4
+		///        = 0.5 * atan2(1 - A^2, 2 * A * cos(psi))   (mod pi).
+		/// Physical limits (all smooth, zero branch-cut jumps for A in [0, 1]):
+		/// - l -&gt; 0 / empty (A = 1, psi = 0): beta = 0 rad (0 deg, vertical, continuous with EmptyPhaseShiftPlate)
+		/// - Half-wave plate (A = 1, psi = pi): beta = +pi/2 (+90 deg, horizontal, 90-deg rotation)
+		/// - Quarter-wave with reflection (0 &lt; A &lt; 1, psi = pi/2): beta = +pi/4 (+45 deg, along unperturbed eigen-axis)
+		/// - Cutoff / total reflection of perturbed mode (A = 0): beta = +pi/4 (+45 deg, along unperturbed eigen-axis)
+		/// </summary>
+		public static double ComputeInclinationAngle(double amplitudeA, double phaseShiftRadians)
+		{
+			if (!IsFinite(amplitudeA) || !IsFinite(phaseShiftRadians))
+			{
+				return 0.0;
+			}
+
+			double y = 1.0 - amplitudeA * amplitudeA;
+			double x = 2.0 * amplitudeA * Math.Cos(phaseShiftRadians);
 			if (x == 0.0 && y == 0.0)
 			{
 				return 0.0;

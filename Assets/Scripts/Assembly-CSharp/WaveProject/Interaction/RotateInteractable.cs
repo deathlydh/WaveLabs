@@ -17,12 +17,20 @@ namespace WaveProject.Interaction
 			_maxValue = maxValue;
 			_minValue = minValue;
 			Transform.localRotation = Utils.GetRotationInRange(currentValue, minValue, maxValue, -AngleRange, AngleRange, ExitAxis);
-			TotalDeltaDistance = Utils.Remap(GetValue(), _minValue, _maxValue, 0f, 1f) / Sensitivity;
+			if (Sensitivity > 0f && !Mathf.Approximately(_minValue, _maxValue))
+			{
+				float normalized = Mathf.Clamp01(Utils.Remap(GetValue(), _minValue, _maxValue, 0f, 1f));
+				TotalDeltaDistance = normalized / Sensitivity;
+			}
+			else
+			{
+				TotalDeltaDistance = 0f;
+			}
 		}
 
 		public float GetValue()
 		{
-			return Utils.GetValueByRotationInRange(Transform.rotation, -AngleRange, AngleRange, _minValue, _maxValue, ExitAxis);
+			return Utils.GetValueByRotationInRange(Transform.localRotation, -AngleRange, AngleRange, _minValue, _maxValue, ExitAxis);
 		}
 
 		public override void CustomUpdate(Vector2 delta)

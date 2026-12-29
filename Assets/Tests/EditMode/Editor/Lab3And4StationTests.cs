@@ -205,7 +205,7 @@ namespace WaveProject.Tests.EditMode
 			Component part = go.AddComponent(InfiniteRotateInteractableType);
 			SetField(part, "<Outline>k__BackingField", outline);
 			SetField(part, "<ExitAxis>k__BackingField", exitAxis);
-			go.transform.rotation = Quaternion.Euler(exitAxis * initialAngleDeg);
+			go.transform.localRotation = Quaternion.Euler(exitAxis * initialAngleDeg);
 			return part;
 		}
 
@@ -756,7 +756,7 @@ namespace WaveProject.Tests.EditMode
 			double lambda = Lab3Math.ComputeFreeSpaceWavelengthFromMHz(frequencyMHz);
 			foreach (float angleDeg in new[] { 0f, 35f, 70f, 125f })
 			{
-				rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, angleDeg);
+				rig.AntennaRotateTransform.localRotation = Quaternion.Euler(0f, 0f, angleDeg);
 				float actual = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
 
 				double expectedMmConvertedOnce = Lab3Math.ComputeCalculatorValue(
@@ -768,17 +768,19 @@ namespace WaveProject.Tests.EditMode
 			}
 
 			// Explicitly verify result differs substantially from the buggy double-divided-by-1000 value
-			// (0.000050 m, 0.000002 m), tested at theta = 135 deg (orthogonal to 45 deg where tiny plate nears zero).
-			rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, 135f);
-			float actualAt135 = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
+			// (0.000050 m, 0.000002 m), tested at theta = 90 deg (orthogonal to beta -> 0 deg where tiny l -> 0 plate nears zero).
+			rig.AntennaRotateTransform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+			float actualAt90 = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
 			double buggyDoubleDivided = Lab3Math.ComputeCalculatorValue(
 				powerFactor,
-				Lab3Math.ComputeMetalSignalLevel(Lab3Math.DegreesToRadians(135.0), lambda, 0.000050, 0.000002));
-			Assert.Greater(Math.Abs(actualAt135 - buggyDoubleDivided), 0.25,
+				Lab3Math.ComputeMetalSignalLevel(Lab3Math.DegreesToRadians(90.0), lambda, 0.000050, 0.000002));
+			Assert.Less(buggyDoubleDivided, 1e-4,
+				"Tiny double-divided plate at theta = 90 deg should approach EmptyPhaseShiftPlate null (~0)");
+			Assert.Greater(Math.Abs(actualAt90 - buggyDoubleDivided), 0.25,
 				"Actual signal must not match double-divided (mm/1000/1000) plate dimensions");
 
 			// Restore theta = 35 deg for post-removal empty-plate verification
-			rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, 35f);
+			rig.AntennaRotateTransform.localRotation = Quaternion.Euler(0f, 0f, 35f);
 
 			// Complete MoveToAntenna tween -> OnPlateMoved subscribes FinishPlateInserting -> simulate insert finish
 			DOTween.CompleteAll(withCallbacks: true);
@@ -839,7 +841,7 @@ namespace WaveProject.Tests.EditMode
 			double lambda = Lab3Math.ComputeFreeSpaceWavelengthFromMHz(frequencyMHz);
 			foreach (float angleDeg in new[] { 0f, 30f, 60f, 110f })
 			{
-				rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, angleDeg);
+				rig.AntennaRotateTransform.localRotation = Quaternion.Euler(0f, 0f, angleDeg);
 				float actual = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
 
 				double expected = Lab3Math.ComputeCalculatorValue(
@@ -852,7 +854,7 @@ namespace WaveProject.Tests.EditMode
 			}
 
 			// Explicitly verify it diverges from double-divided (0.000025 m, 0.000002 m) and wrong epsilon (2.0)
-			rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, 60f);
+			rig.AntennaRotateTransform.localRotation = Quaternion.Euler(0f, 0f, 60f);
 			float actualAt60 = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
 			double buggyDoubleDivided = Lab3Math.ComputeCalculatorValue(
 				powerFactor,
@@ -1001,30 +1003,35 @@ namespace WaveProject.Tests.EditMode
 			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
 			rig.Calculation.Init();
 
-			// Pin deterministic theta_init on PowerUnit and a DIFFERENT fallback value on Lab4Calculation
-			// to prove Lab4Calculation uses PowerUnit's live beta(I), not its own fallback field.
+			// Pin deterministic theta_init on single-source PowerUnit (distinct from fallback 120 deg)
+			// to prove Lab4Calculation reads live beta(I) exclusively from PowerUnit.
 			const float powerUnitThetaInit = 124f;
-			const float calcFallbackTheta = 110f;
 			const float gammaDb = 15f;
 			SetField(rig.PowerUnit, "startPolarizationAngle", powerUnitThetaInit);
-			SetField(rig.Calculation, "initialPolarizationAngle", calcFallbackTheta);
 			SetField(rig.Calculation, "ferriteDiff", gammaDb);
+
+			Assert.AreEqual(powerUnitThetaInit, rig.PowerUnit.InitialPolarizationAngleDeg, 1e-6f);
+			Assert.AreEqual(powerUnitThetaInit, rig.Calculation.InitialPolarizationAngleDeg, 1e-6f);
 
 			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.ToggleEnabling(true));
 			InvokeMethod(rig.PowerHandle, "SetDefaultValue", 0.5f, 0f, 1f);
 			float currentAmp = (float)InvokeMethod(rig.PowerHandle, "GetValue");
 			rig.PowerUnit.Update();
+			Assert.AreEqual(currentAmp, rig.PowerUnit.CurrentAmp, 1e-5f);
 
 			double expectedBeta = Lab4Math.CalculatePolarizationAngleDeg(powerUnitThetaInit, currentAmp);
 			Assert.AreEqual((float)expectedBeta, rig.PowerUnit.GetPolarizationAngle(), 1e-3f);
 
-			// Sweep horn rotation angles in degrees and verify GetRotation() and Lab4Calculation.CalculateValue
-			float[] testAnglesDeg = { 0f, 30f, 45f, 90f, 135f, 180f, 270f };
+			// Sweep horn rotation angles in degrees (including negative/wrapped values -> [0, 360))
+			float[] testAnglesDeg = { -90f, -45f, 0f, 30f, 45f, 90f, 135f, 180f, 270f };
 			foreach (float angleDeg in testAnglesDeg)
 			{
 				InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", angleDeg);
 				float reportedRotation = rig.PowerUnit.GetRotation();
-				Assert.AreEqual(angleDeg, reportedRotation, 1e-2f, $"GetRotation() mismatch at {angleDeg} deg");
+				float expectedNormalized = ((angleDeg % 360f) + 360f) % 360f;
+				Assert.GreaterOrEqual(reportedRotation, 0f, $"GetRotation() must be >= 0 at {angleDeg} deg");
+				Assert.Less(reportedRotation, 360f, $"GetRotation() must be < 360 at {angleDeg} deg");
+				Assert.AreEqual(expectedNormalized, reportedRotation, 1e-2f, $"GetRotation() mismatch at {angleDeg} deg");
 
 				float calcVal = rig.Calculation.CalculateValue(PowerFactor: 40f, Frequency: 9000f);
 				Assert.AreEqual((float)expectedBeta, rig.Calculation.PolarizationAngleDeg, 1e-3f);
@@ -1048,6 +1055,102 @@ namespace WaveProject.Tests.EditMode
 
 			InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", (float)(expectedBeta + 90.0));
 			Assert.AreEqual(0f, rig.Calculation.CalculateValue(40f, 9000f), 1e-3f);
+		}
+
+		[Test]
+		public void PowerUnit_GetRotation_And_ArrowLocalRotation_AreInvariantToRotatedParents()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+
+			// Mount antenna and power unit under non-identity rotated parents (e.g. T6.4 stand rearrangement)
+			GameObject rotatedAntennaParent = CreateTrackedGameObject("RotatedAntennaParent");
+			rotatedAntennaParent.transform.rotation = Quaternion.Euler(25f, 135f, -40f);
+			rig.RotatableAntenna.transform.SetParent(rotatedAntennaParent.transform, worldPositionStays: false);
+
+			GameObject rotatedPowerUnitParent = CreateTrackedGameObject("RotatedPowerUnitParent");
+			rotatedPowerUnitParent.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+			rig.Arrow.SetParent(rotatedPowerUnitParent.transform, worldPositionStays: false);
+
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+			rig.Calculation.Init();
+
+			// 1. InfiniteRotateInteractable -> PowerUnit.GetRotation() returns [0, 360) in local space regardless of parent rotation
+			foreach (float signedDeg in new[] { -90f, -30f, 0f, 45f, 120f, 225f, 355f })
+			{
+				InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", signedDeg);
+				float reported = rig.PowerUnit.GetRotation();
+				float expected = ((signedDeg % 360f) + 360f) % 360f;
+				Assert.GreaterOrEqual(reported, 0f);
+				Assert.Less(reported, 360f);
+				Assert.AreEqual(expected, reported, 0.25f,
+					$"PowerUnit.GetRotation() must remain parent-invariant at {signedDeg} deg");
+			}
+
+			// 2. AimForResultValue drives _arrow.localRotation around Vector3.right to -_arrowAngleRange (-50 deg) at I = _minPower
+			IEnumerator arrowRoutine = (IEnumerator)InvokeMethod(rig.PowerUnit, "AimForResultValue");
+			Assert.IsTrue(arrowRoutine.MoveNext());
+			Quaternion expectedMinLocalRot = Quaternion.Euler(Vector3.right * -50f);
+			Assert.Less(Quaternion.Angle(rig.Arrow.localRotation, expectedMinLocalRot), 0.1f,
+				"PowerUnit._arrow.localRotation must point to -50 deg around Vector3.right at I=0 A");
+
+			// 3. Verify mixed-units fix: non-zero _minPower must still start at exact -_arrowAngleRange (-50 deg), not (_minPower - 50)
+			SetField(rig.PowerUnit, "_minPower", 0.2f);
+			SetField(rig.PowerUnit, "_maxPower", 1.0f);
+			SetField(rig.PowerUnit, "_currentPower", 0.2f);
+			IEnumerator arrowRoutineNonZeroMin = (IEnumerator)InvokeMethod(rig.PowerUnit, "AimForResultValue");
+			Assert.IsTrue(arrowRoutineNonZeroMin.MoveNext());
+			Assert.Less(Quaternion.Angle(rig.Arrow.localRotation, expectedMinLocalRot), 0.01f,
+				"PowerUnit._arrow.localRotation must use -_arrowAngleRange regardless of _minPower");
+		}
+
+		[Test]
+		public void PowerUnit_ToggleEnabling_ControlsUrpEmissionColorAndKeywordCleanly()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+			Color hdrEmission = new Color(16f, 3.45f, 0f, 1f);
+			int emissionColorId = Shader.PropertyToID("_EmissionColor");
+			if (rig.PowerLamp.sharedMaterial.HasProperty(emissionColorId))
+			{
+				rig.PowerLamp.sharedMaterial.SetColor(emissionColorId, hdrEmission);
+				rig.PowerLamp.sharedMaterial.EnableKeyword("_EMISSION");
+			}
+
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+
+			// Starts OFF: _EMISSION disabled, _EmissionColor forced to black for URP 17 stripped-variant safety
+			Assert.IsFalse(rig.PowerUnit.IsEnable);
+			Material offMat = rig.PowerLamp.sharedMaterial;
+			Assert.IsFalse(offMat.IsKeywordEnabled("_EMISSION"));
+			if (offMat.HasProperty(emissionColorId))
+			{
+				Assert.AreEqual(Color.black, offMat.GetColor(emissionColorId));
+			}
+
+			Assert.AreEqual(MaterialGlobalIlluminationFlags.EmissiveIsBlack, offMat.globalIlluminationFlags);
+
+			// Toggle ON: _EMISSION enabled and cached HDR _EmissionColor restored
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.ToggleEnabling(true));
+			Assert.IsTrue(rig.PowerUnit.IsEnable);
+			Material onMat = rig.PowerLamp.sharedMaterial;
+			Assert.IsTrue(onMat.IsKeywordEnabled("_EMISSION"));
+			if (onMat.HasProperty(emissionColorId))
+			{
+				Color actualOn = onMat.GetColor(emissionColorId);
+				Assert.AreEqual(hdrEmission.r, actualOn.r, 1e-3f);
+				Assert.AreEqual(hdrEmission.g, actualOn.g, 1e-3f);
+				Assert.AreEqual(hdrEmission.b, actualOn.b, 1e-3f);
+			}
+
+			Assert.AreEqual(MaterialGlobalIlluminationFlags.RealtimeEmissive, onMat.globalIlluminationFlags);
+
+			// Toggle OFF again: back to black & disabled
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.ToggleEnabling(false));
+			Assert.IsFalse(rig.PowerUnit.IsEnable);
+			Assert.IsFalse(onMat.IsKeywordEnabled("_EMISSION"));
+			if (onMat.HasProperty(emissionColorId))
+			{
+				Assert.AreEqual(Color.black, onMat.GetColor(emissionColorId));
+			}
 		}
 
 		[Test]

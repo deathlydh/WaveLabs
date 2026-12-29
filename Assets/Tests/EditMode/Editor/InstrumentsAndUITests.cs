@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using TMPro;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Events;
@@ -14,6 +15,8 @@ using WaveProject.Interaction;
 using WaveProject.Services;
 using WaveProject.Station;
 using WaveProject.UI.View;
+using WaveProject.UserInput;
+using WaveProject.Utility;
 
 namespace WaveProject.Tests.EditMode
 {
@@ -24,6 +27,9 @@ namespace WaveProject.Tests.EditMode
 
 		private static readonly Type RotateInteractableType =
 			RuntimeAssembly.GetType("WaveProject.Interaction.RotateInteractable", throwOnError: true);
+
+		private static readonly Type InfiniteRotateInteractableType =
+			RuntimeAssembly.GetType("WaveProject.Interaction.InfiniteRotateInteractable", throwOnError: true);
 
 		private static readonly Type SwitcherType =
 			RuntimeAssembly.GetType("WaveProject.Interaction.Switcher", throwOnError: true);
@@ -229,6 +235,18 @@ namespace WaveProject.Tests.EditMode
 			StateRotateInteractable handle = go.AddComponent<StateRotateInteractable>();
 			SetField(handle, "<Outline>k__BackingField", outline);
 			handle.states = new List<float>(states);
+			return handle;
+		}
+
+		private Component CreateInfiniteRotateHandle(string name, Vector3 exitAxis, InputAxis inputAxis = InputAxis.Vertical)
+		{
+			GameObject go = CreateTrackedGameObject(name);
+			go.AddComponent<BoxCollider>();
+			Outline outline = go.AddComponent<Outline>();
+			Component handle = go.AddComponent(InfiniteRotateInteractableType);
+			SetField(handle, "<Outline>k__BackingField", outline);
+			SetField(handle, "<ExitAxis>k__BackingField", exitAxis);
+			SetField(handle, "<InputAxis>k__BackingField", inputAxis);
 			return handle;
 		}
 
@@ -599,6 +617,7 @@ namespace WaveProject.Tests.EditMode
 		[Test]
 		public void Receiver_ExtraHandles_MultiplierSwitching_ScalesSignalByNx()
 		{
+			// Lab4.unity serializes _defaultMultiplierFactor = 1f (x1) with states = [1, 10, 100, 1000, 10000].
 			ReceiverRig rig = CreateReceiverRig(withExtraHandles: true, defaultScaleFactor: 2f, defaultMultiplierIndex: 1f);
 			RunAllowingEditModeMaterialLog(() => rig.Receiver.Init(useExtraHandles: true));
 			RunAllowingEditModeMaterialLog(() => rig.Receiver.TogglePower(true));
@@ -608,9 +627,10 @@ namespace WaveProject.Tests.EditMode
 			rig.Receiver.SendPowerFactor(40f);
 			rig.Receiver.SendFrequency(9000f);
 
-			// Initial state index 1 -> x10
-			Assert.AreEqual(1, rig.MultiplierHandle.currentState);
-			Assert.AreEqual(10f, rig.MultiplierHandle.GetValue(), 1e-5f);
+			// A3 / P8 fix: _defaultMultiplierFactor = 1f must resolve to index 0 (x1) aligned to X1 (-72 deg), NOT index 1 (x10)!
+			Assert.AreEqual(0, rig.MultiplierHandle.currentState);
+			Assert.AreEqual(1f, rig.MultiplierHandle.GetValue(), 1e-5f);
+			Assert.AreEqual(-72f, Utils.GetSignedAngleAroundAxis(rig.MultiplierHandle.transform.localRotation, rig.MultiplierHandle.ExitAxis), 1e-2f);
 
 			// Check n_x in {1, 10, 100} and Lab 4 extra dial states {1000, 10000}
 			float[] expectedMultipliers = { 1f, 10f, 100f, 1000f, 10000f };
@@ -631,6 +651,290 @@ namespace WaveProject.Tests.EditMode
 			}
 
 			DestroyInstantiatedRendererMaterials(rig.PowerLamp, rig.ZeroLamp);
+		}
+
+		[Test]
+		public void StateRotateInteractable_SetDefaultValueAndCustomUpdate_AlignsToPanelAndWorksUnderRotatedParent()
+		{
+			var lab4States = new List<float> { 1f, 10f, 100f, 1000f, 10000f };
+			float[] expectedAngles = { -72f, -36f, 0f, 36f, 72f };
+
+			GameObject parent = CreateTrackedGameObject("RotatedReceiverParent");
+			StateRotateInteractable handle = CreateStateRotateHandle("MultiplierHandle", lab4States);
+			handle.transform.SetParent(parent.transform, false);
+			SetField(handle, "<ExitAxis>k__BackingField", Vector3.right);
+			SetField(handle, "<InputAxis>k__BackingField", InputAxis.Horizontal);
+			handle.Init();
+
+			Quaternion[] parentRotations =
+			{
+				Quaternion.identity,
+				Quaternion.Euler(0f, 90f, 0f),
+				Quaternion.Euler(0f, 180f, 0f),
+				Quaternion.Euler(30f, 135f, -45f)
+			};
+
+			foreach (Quaternion parentRot in parentRotations)
+			{
+				parent.transform.rotation = parentRot;
+
+				for (int i = 0; i < lab4States.Count; i++)
+				{
+					handle.SetDefaultValue(lab4States[i]);
+					Assert.AreEqual(i, handle.currentState, $"Parent {parentRot.eulerAngles}, value {lab4States[i]}");
+					Assert.AreEqual(lab4States[i], handle.GetValue(), 1e-5f);
+
+					float localAngle = Utils.GetSignedAngleAroundAxis(handle.transform.localRotation, Vector3.right);
+					Assert.AreEqual(expectedAngles[i], localAngle, 1e-2f, $"Panel tick angle mismatch for state {i}");
+				}
+
+				// Passing 0f snaps cleanly to nearest state (x1 -> index 0, -72 deg)
+				handle.SetDefaultValue(0f);
+				Assert.AreEqual(0, handle.currentState);
+				Assert.AreEqual(1f, handle.GetValue(), 1e-5f);
+				Assert.AreEqual(-72f, Utils.GetSignedAngleAroundAxis(handle.transform.localRotation, Vector3.right), 1e-2f);
+
+				// Dragging via CustomUpdate across full range steps cleanly through all 5 states under rotated parent
+				float sensitivity = InteractionSettings.Data.Sensitivity;
+				float stepDelta = 0.2f / sensitivity; // 0.2 of [0, 1] range = 36 deg per state
+				for (int expectedState = 1; expectedState < lab4States.Count; expectedState++)
+				{
+					handle.CustomUpdate(new Vector2(stepDelta, 0f));
+					Assert.AreEqual(expectedState, handle.currentState, $"Drag step to state {expectedState} under parent {parentRot.eulerAngles}");
+					Assert.AreEqual(lab4States[expectedState], handle.GetValue(), 1e-5f);
+				}
+			}
+		}
+
+		[Test]
+		public void RotateInteractable_LocalRotation_InvariantUnderRotatedParents()
+		{
+			GameObject parent = CreateTrackedGameObject("RotatedKnobParent");
+			Component handle = CreateRotateHandle("FreqHandle");
+			handle.transform.SetParent(parent.transform, false);
+			SetField(handle, "<InputAxis>k__BackingField", InputAxis.Horizontal);
+			InvokeMethod(handle, "Init");
+
+			Quaternion[] parentRotations =
+			{
+				Quaternion.identity,
+				Quaternion.Euler(0f, 90f, 0f),
+				Quaternion.Euler(0f, 180f, 0f),
+				Quaternion.Euler(90f, 0f, 0f),
+				Quaternion.Euler(35f, 140f, -60f)
+			};
+			Vector3[] axes = { Vector3.right, Vector3.up, Vector3.forward };
+
+			foreach (Quaternion parentRot in parentRotations)
+			{
+				parent.transform.rotation = parentRot;
+
+				foreach (Vector3 axis in axes)
+				{
+					SetField(handle, "<ExitAxis>k__BackingField", axis);
+					SetRotateHandleValue(handle, 8000f, 7500f, 10500f);
+					Assert.AreEqual(8000f, GetRotateHandleValue(handle), 1e-1f, $"Init value under parent {parentRot.eulerAngles}, axis {axis}");
+
+					// Drag right by +25% of full travel -> +750 MHz (8000 -> 8750 MHz)
+					float quarterTravelDelta = 0.25f / InteractionSettings.Data.Sensitivity;
+					InvokeMethod(handle, "CustomUpdate", new Vector2(quarterTravelDelta, 0f));
+					Assert.AreEqual(8750f, GetRotateHandleValue(handle), 1f, $"Post-drag value under parent {parentRot.eulerAngles}, axis {axis}");
+
+					// Drag past max -> clamps cleanly at 10500 MHz
+					float overMaxDelta = 2f / InteractionSettings.Data.Sensitivity;
+					InvokeMethod(handle, "CustomUpdate", new Vector2(overMaxDelta, 0f));
+					Assert.AreEqual(10500f, GetRotateHandleValue(handle), 1e-1f);
+
+					// Drag past min -> clamps cleanly at 7500 MHz
+					InvokeMethod(handle, "CustomUpdate", new Vector2(-overMaxDelta, 0f));
+					Assert.AreEqual(7500f, GetRotateHandleValue(handle), 1e-1f);
+				}
+			}
+		}
+
+		[Test]
+		public void InfiniteRotateInteractable_LocalRotation_ReturnsZeroTo360UnderRotatedParents()
+		{
+			GameObject parent = CreateTrackedGameObject("RotatedHornParent");
+			Component horn = CreateInfiniteRotateHandle("RotatablePart", Vector3.forward, InputAxis.Vertical);
+			horn.transform.SetParent(parent.transform, false);
+			InvokeMethod(horn, "Init");
+
+			Quaternion[] parentRotations =
+			{
+				Quaternion.identity,
+				Quaternion.Euler(0f, 90f, 0f),
+				Quaternion.Euler(0f, 180f, 0f), // Lab2 RotatingStation & Lab4 T6.4 flipped horn
+				Quaternion.Euler(90f, 0f, 0f),
+				Quaternion.Euler(25f, 135f, -70f)
+			};
+			Vector3[] axes = { Vector3.forward, Vector3.right, Vector3.up };
+
+			foreach (Quaternion parentRot in parentRotations)
+			{
+				parent.transform.rotation = parentRot;
+
+				foreach (Vector3 axis in axes)
+				{
+					SetField(horn, "<ExitAxis>k__BackingField", axis);
+
+					(float input, float expected)[] samples =
+					{
+						(0f, 0f),
+						(45f, 45f),
+						(180f, 180f),
+						(270f, 270f),
+						(-45f, 315f),
+						(-90f, 270f),
+						(360f, 0f),
+						(405f, 45f),
+						(-360f, 0f)
+					};
+
+					foreach (var sample in samples)
+					{
+						InvokeMethod(horn, "SetDefaultRotation", sample.input);
+						float actual = (float)InvokeMethod(horn, "GetRotation");
+						Assert.GreaterOrEqual(actual, 0f);
+						Assert.Less(actual, 360f);
+						Assert.AreEqual(sample.expected, actual, 1e-2f, $"Parent {parentRot.eulerAngles}, axis {axis}, input {sample.input}");
+					}
+
+					// Continuous wrapping via CustomUpdate forward and backward across 0 / 360
+					InvokeMethod(horn, "SetDefaultRotation", 350f);
+					InvokeMethod(horn, "CustomUpdate", new Vector2(0f, 25f));
+					Assert.AreEqual(15f, (float)InvokeMethod(horn, "GetRotation"), 1e-2f, $"Wrap forward under parent {parentRot.eulerAngles}, axis {axis}");
+
+					InvokeMethod(horn, "CustomUpdate", new Vector2(0f, -30f));
+					Assert.AreEqual(345f, (float)InvokeMethod(horn, "GetRotation"), 1e-2f, $"Wrap backward under parent {parentRot.eulerAngles}, axis {axis}");
+				}
+			}
+		}
+
+		[Test]
+		public void Generator_And_Receiver_PowerIndicatorEmission_ClearsAndRestoresHdrColorInURP17()
+		{
+			Material powerMatAsset = AssetDatabase.LoadAssetAtPath<Material>("Assets/Material/PowerSwitcher.mat");
+			Material greenMatAsset = AssetDatabase.LoadAssetAtPath<Material>("Assets/Material/PowerSwitcherGreen.mat");
+			Assert.IsNotNull(powerMatAsset, "Assets/Material/PowerSwitcher.mat must exist.");
+			Assert.IsNotNull(greenMatAsset, "Assets/Material/PowerSwitcherGreen.mat must exist.");
+
+			Color expectedOrangeHdr = powerMatAsset.GetColor("_EmissionColor");
+			Color expectedGreenHdr = greenMatAsset.GetColor("_EmissionColor");
+			Assert.Greater(expectedOrangeHdr.r, 1f, "PowerSwitcher.mat should carry HDR orange emission.");
+			Assert.Greater(expectedGreenHdr.g, 1f, "PowerSwitcherGreen.mat should carry HDR green emission.");
+
+			// Clone assets in memory so the serialized .mat files on disk are never touched.
+			GeneratorRig rig = CreateGeneratorRig(withExtraHandles: false);
+			DestroyInstantiatedRendererMaterials(rig.ReceiverRig.PowerLamp, rig.ReceiverRig.ZeroLamp);
+			rig.PowerLamp.sharedMaterial = Track(new Material(powerMatAsset));
+			rig.ReceiverRig.PowerLamp.sharedMaterial = Track(new Material(powerMatAsset));
+			rig.ReceiverRig.ZeroLamp.sharedMaterial = Track(new Material(greenMatAsset));
+			// Reset emission caches because CreateGeneratorRig already called Receiver.Init once on the dummy material.
+			SetField(rig.ReceiverRig.Receiver, "_powerEmissionCached", false);
+			SetField(rig.ReceiverRig.Receiver, "_zeroEmissionCached", false);
+
+			RunAllowingEditModeMaterialLog(() =>
+			{
+				rig.Generator.Init(useExtraHandles: false);
+				rig.ReceiverRig.Receiver.Init(useExtraHandles: false);
+			});
+
+			// Initially OFF: _EMISSION disabled AND _EmissionColor zeroed to Color.black (URP 17 stripped-variant safety)
+			Assert.IsFalse(rig.PowerLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(Color.black, rig.PowerLamp.sharedMaterial.GetColor("_EmissionColor"));
+			Assert.AreEqual(MaterialGlobalIlluminationFlags.EmissiveIsBlack, rig.PowerLamp.sharedMaterial.globalIlluminationFlags);
+
+			Assert.IsFalse(rig.ReceiverRig.PowerLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(Color.black, rig.ReceiverRig.PowerLamp.sharedMaterial.GetColor("_EmissionColor"));
+			Assert.IsFalse(rig.ReceiverRig.ZeroLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(Color.black, rig.ReceiverRig.ZeroLamp.sharedMaterial.GetColor("_EmissionColor"));
+
+			// Turn Generator ON -> restores original HDR orange emission
+			RunAllowingEditModeMaterialLog(() => rig.Generator.ToggleEnabling(true));
+			Assert.IsTrue(rig.PowerLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(expectedOrangeHdr.r, rig.PowerLamp.sharedMaterial.GetColor("_EmissionColor").r, 1e-3f);
+			Assert.AreEqual(expectedOrangeHdr.g, rig.PowerLamp.sharedMaterial.GetColor("_EmissionColor").g, 1e-3f);
+			Assert.AreEqual(expectedOrangeHdr.b, rig.PowerLamp.sharedMaterial.GetColor("_EmissionColor").b, 1e-3f);
+			Assert.AreEqual(MaterialGlobalIlluminationFlags.RealtimeEmissive, rig.PowerLamp.sharedMaterial.globalIlluminationFlags);
+
+			// Turn Generator OFF -> cleanly back to Color.black
+			RunAllowingEditModeMaterialLog(() => rig.Generator.ToggleEnabling(false));
+			Assert.IsFalse(rig.PowerLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(Color.black, rig.PowerLamp.sharedMaterial.GetColor("_EmissionColor"));
+
+			// Receiver: ZeroSetter ON while Power OFF keeps green lamp OFF
+			RunAllowingEditModeMaterialLog(() => rig.ReceiverRig.Receiver.ToggleZeroSetter(true));
+			Assert.IsFalse(rig.ReceiverRig.ZeroLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(Color.black, rig.ReceiverRig.ZeroLamp.sharedMaterial.GetColor("_EmissionColor"));
+
+			// Receiver: Power ON turns BOTH orange power lamp and green zero lamp ON with original HDR colors
+			RunAllowingEditModeMaterialLog(() => rig.ReceiverRig.Receiver.TogglePower(true));
+			Assert.IsTrue(rig.ReceiverRig.PowerLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(expectedOrangeHdr.r, rig.ReceiverRig.PowerLamp.sharedMaterial.GetColor("_EmissionColor").r, 1e-3f);
+			Assert.IsTrue(rig.ReceiverRig.ZeroLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(expectedGreenHdr.g, rig.ReceiverRig.ZeroLamp.sharedMaterial.GetColor("_EmissionColor").g, 1e-3f);
+
+			// Receiver: Power OFF turns both lamps OFF again
+			RunAllowingEditModeMaterialLog(() => rig.ReceiverRig.Receiver.TogglePower(false));
+			Assert.IsFalse(rig.ReceiverRig.PowerLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(Color.black, rig.ReceiverRig.PowerLamp.sharedMaterial.GetColor("_EmissionColor"));
+			Assert.IsFalse(rig.ReceiverRig.ZeroLamp.sharedMaterial.IsKeywordEnabled("_EMISSION"));
+			Assert.AreEqual(Color.black, rig.ReceiverRig.ZeroLamp.sharedMaterial.GetColor("_EmissionColor"));
+
+			DestroyInstantiatedRendererMaterials(rig.PowerLamp, rig.ReceiverRig.PowerLamp, rig.ReceiverRig.ZeroLamp);
+		}
+
+		[Test]
+		public void Generator_And_Receiver_UnderRotatedParent_FrequencyPowerAndArrowOperateNormally()
+		{
+			GameObject stationRoot = CreateTrackedGameObject("RotatedStationRoot");
+			stationRoot.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+
+			GeneratorRig rig = CreateGeneratorRig(withExtraHandles: false, defaultFrequency: 8000f, defaultPower: 50f);
+			rig.Generator.transform.SetParent(stationRoot.transform, false);
+			rig.FrequencyHandle.transform.SetParent(rig.Generator.transform, false);
+			rig.PowerHandle.transform.SetParent(rig.Generator.transform, false);
+			rig.ReceiverRig.Receiver.transform.SetParent(stationRoot.transform, false);
+			rig.ReceiverRig.ScaleHandle.transform.SetParent(rig.ReceiverRig.Receiver.transform, false);
+			rig.ReceiverRig.ZeroOffsetHandle.transform.SetParent(rig.ReceiverRig.Receiver.transform, false);
+			rig.ReceiverRig.Arrow.SetParent(rig.ReceiverRig.Receiver.transform, false);
+
+			RunAllowingEditModeMaterialLog(() => rig.Generator.Init(useExtraHandles: false));
+
+			// Click PowerToggle -> turns Generator ON (P9 end-to-end check)
+			RunAllowingEditModeMaterialLog(() => InvokeMethod(rig.PowerToggle, "CustomUpdate", Vector2.zero));
+			Assert.IsTrue(rig.Generator.IsEnable);
+
+			InvokeMethod(rig.Generator, "Update");
+			Assert.AreEqual(8000f, rig.ReceiverRig.Receiver.Frequency, 1e-2f);
+			Assert.AreEqual("8000", rig.FrequencyText.text);
+
+			// Drag FreqHandler while Generator is rotated 180 deg around Y -> frequency adjusts smoothly
+			float thirdTravel = (1f / 3f) / InteractionSettings.Data.Sensitivity; // +1000 MHz
+			InvokeMethod(rig.FrequencyHandle, "CustomUpdate", new Vector2(thirdTravel, 0f));
+			InvokeMethod(rig.Generator, "Update");
+			Assert.AreEqual(9000f, rig.ReceiverRig.Receiver.Frequency, 10f);
+			Assert.AreEqual("9000", rig.FrequencyText.text);
+
+			// Receiver arrow uses localRotation, so rotating parent does not corrupt local needle angle
+			RunAllowingEditModeMaterialLog(() => rig.ReceiverRig.Receiver.TogglePower(true));
+			SetRotateHandleValue(rig.ReceiverRig.ZeroOffsetHandle, 0f, 0f, 15f);
+			SetRotateHandleValue(rig.ReceiverRig.ScaleHandle, 1f, 0f, 2f);
+			rig.ReceiverRig.Calculator.NextValue = 0.5f;
+			InvokeMethod(rig.ReceiverRig.Receiver, "Update");
+
+			if (Time.deltaTime > 0f)
+			{
+				SetField(rig.ReceiverRig.Receiver, "_speedToTarget", 10000f);
+				IEnumerator aim = (IEnumerator)InvokeMethod(rig.ReceiverRig.Receiver, "AimForResultValue");
+				Assert.IsTrue(aim.MoveNext());
+				// At 50% of [0, 100] -> local angle around X is 0 deg regardless of 180-deg parent rotation
+				float localArrowAngle = Utils.GetSignedAngleAroundAxis(rig.ReceiverRig.Arrow.localRotation, Vector3.right);
+				Assert.AreEqual(0f, localArrowAngle, 1f);
+			}
+
+			DestroyInstantiatedRendererMaterials(rig.PowerLamp, rig.ReceiverRig.PowerLamp, rig.ReceiverRig.ZeroLamp);
 		}
 
 		[Test]

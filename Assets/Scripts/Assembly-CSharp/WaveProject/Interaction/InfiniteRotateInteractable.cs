@@ -1,34 +1,58 @@
 using UnityEngine;
 using WaveProject.UserInput;
+using WaveProject.Utility;
 
 namespace WaveProject.Interaction
 {
 	internal class InfiniteRotateInteractable : DirectionInteractable
 	{
+		public override void Init()
+		{
+			base.Init();
+			TotalDeltaDistance = GetRotation();
+		}
+
 		public virtual void SetDefaultRotation(float rotationInDegree)
 		{
-			Transform.rotation = Quaternion.Euler(ExitAxis * rotationInDegree);
-			TotalDeltaDistance = Vector3.Scale(Transform.rotation.eulerAngles, ExitAxis).magnitude;
+			Transform.localRotation = CreateLocalRotation(rotationInDegree);
+			TotalDeltaDistance = GetRotation();
 		}
 
 		protected override void UpdateDeltaDistance(Vector2 delta)
 		{
-			TotalDeltaDistance += InputAxis == InputAxis.Horizontal ? delta.x : delta.y;
+			TotalDeltaDistance = Mathf.Repeat(TotalDeltaDistance + (InputAxis == InputAxis.Horizontal ? delta.x : delta.y), 360f);
 		}
 
 		public float GetRotation()
 		{
-			return Vector3.Scale(transform.rotation.eulerAngles, ExitAxis).magnitude;
+			float signedAngle = Utils.GetSignedAngleAroundAxis(Transform.localRotation, ExitAxis);
+			float normalized = Mathf.Repeat(signedAngle, 360f);
+			if (normalized >= 360f - 1e-4f || normalized < 0f)
+			{
+				normalized = 0f;
+			}
+
+			return normalized;
 		}
 
 		public override void CustomUpdate(Vector2 delta)
 		{
 			UpdateDeltaDistance(delta);
-			Transform.localRotation = Quaternion.Euler(ExitAxis * TotalDeltaDistance);
+			Transform.localRotation = CreateLocalRotation(TotalDeltaDistance);
 			if (Input.GetMouseButtonUp(0))
 			{
 				FinishChanging();
 			}
+		}
+
+		private Quaternion CreateLocalRotation(float angleInDegree)
+		{
+			if (ExitAxis.sqrMagnitude < 1e-12f)
+			{
+				return Quaternion.identity;
+			}
+
+			return Quaternion.AngleAxis(angleInDegree, ExitAxis.normalized);
 		}
 	}
 }

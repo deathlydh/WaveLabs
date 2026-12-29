@@ -41,33 +41,64 @@ namespace WaveProject.Station
 
 		public void Init()
 		{
-			_secondAntenna.Init();
-			_secondAntenna.SetDefaultPosition(UnityEngine.Random.Range(0f, 1f));
-			_secondAntenna.SetDefaultValue();
+			if (_secondAntenna != null)
+			{
+				_secondAntenna.Init();
+				_secondAntenna.SetDefaultPosition(UnityEngine.Random.Range(0f, 1f));
+				_secondAntenna.SetDefaultValue();
+			}
 
-			_rotatePart.Init();
-			_rotatePart.SetDefaultRotation(UnityEngine.Random.Range(-90, 90));
+			if (_rotatePart != null)
+			{
+				_rotatePart.Init();
+				_rotatePart.SetDefaultRotation(UnityEngine.Random.Range(-90, 90));
+			}
 		}
 
 		private void Update()
 		{
-			_rotationText.text = $"{MathF.Round(GetRotation())}";
+			if (_rotationText != null)
+			{
+				float rounded = MathF.Round(GetRotation());
+				if (rounded == 0f)
+				{
+					rounded = 0f;
+				}
+
+				_rotationText.text = $"{rounded}";
+			}
 		}
 
 		public float GetAntennasDistanceFactor()
 		{
 			float distance = GetPointsDistance();
+			if (distance <= 1e-6f)
+			{
+				return 0f;
+			}
+
 			return _baseDistance / (distance * distance);
 		}
 
 		private float GetPointsDistance()
 		{
+			if (_thisAntennaDistancePoint == null || _secondAntennaDistancePoint == null)
+			{
+				return 0f;
+			}
+
 			return Vector3.Distance(_thisAntennaDistancePoint.position, _secondAntennaDistancePoint.position);
 		}
 
 		public float GetRotation()
 		{
-			return _rotatePart.GetRotation();
+			if (_rotatePart == null)
+			{
+				return 0f;
+			}
+
+			float angle = _rotatePart.GetRotation();
+			return float.IsNaN(angle) || float.IsInfinity(angle) ? 0f : angle;
 		}
 
 		public void SendPowerFactor(float power)

@@ -55,22 +55,31 @@ namespace WaveProject
 			if (_piston != null)
 			{
 				_piston.Init();
-				_piston.SetDefaultPosition(0.5f);
-				_piston.SetDefaultValue();
+				if (_piston._leftPoint != null && _piston._rightPoint != null)
+				{
+					_piston.SetDefaultPosition(0.5f);
+					_piston.SetDefaultValue();
+				}
 			}
 
 			if (_crossCarriage != null)
 			{
 				_crossCarriage.Init();
-				_crossCarriage.SetDefaultPosition(0.5f);
-				_crossCarriage.SetDefaultValue();
+				if (_crossCarriage._leftPoint != null && _crossCarriage._rightPoint != null)
+				{
+					_crossCarriage.SetDefaultPosition(0.5f);
+					_crossCarriage.SetDefaultValue();
+				}
 			}
 
 			if (_longCarriage != null)
 			{
 				_longCarriage.Init();
-				_longCarriage.SetDefaultPosition(0.5f);
-				_longCarriage.SetDefaultValue();
+				if (_longCarriage._leftPoint != null && _longCarriage._rightPoint != null)
+				{
+					_longCarriage.SetDefaultPosition(0.5f);
+					_longCarriage.SetDefaultValue();
+				}
 			}
 		}
 
@@ -112,12 +121,12 @@ namespace WaveProject
 
 		private float GetCrossDistanceToPiston()
 		{
-			return GetPistonOffset() + ConstDistFromCrossToPiston;
+			return SanitizeFloat(GetPistonOffset() + ConstDistFromCrossToPiston);
 		}
 
 		private float GetLongDistanceToPiston()
 		{
-			return GetPistonOffset() + GetLongOffset() + ConstDistFromLongToPiston;
+			return SanitizeFloat(GetPistonOffset() + GetLongOffset() + ConstDistFromLongToPiston);
 		}
 
 		private float GetPistonOffset()
@@ -127,7 +136,7 @@ namespace WaveProject
 				return 0f;
 			}
 
-			return Mathf.Abs(_piston.transform.position.z - _piston._leftPoint.position.z);
+			return SanitizeFloat(Vector3.Distance(_piston.transform.position, _piston._leftPoint.position));
 		}
 
 		private float GetLongOffset()
@@ -137,7 +146,9 @@ namespace WaveProject
 				return 0f;
 			}
 
-			return Mathf.Abs(_longCarriage.transform.localPosition.z - _longCarriage._leftPoint.localPosition.z) / LongCarriageScaleFactor;
+			return SanitizeFloat(
+				Vector3.Distance(_longCarriage.transform.localPosition, _longCarriage._leftPoint.localPosition)
+				/ LongCarriageScaleFactor);
 		}
 
 		private float GetCrossOffset()
@@ -147,7 +158,14 @@ namespace WaveProject
 				return 0f;
 			}
 
-			return Mathf.Abs(_crossCarriage.transform.position.x - _crossCarriage._leftPoint.position.x) / CrossCarriageScaleFactor;
+			return SanitizeFloat(
+				Vector3.Distance(_crossCarriage.transform.position, _crossCarriage._leftPoint.position)
+				/ CrossCarriageScaleFactor);
+		}
+
+		private static float SanitizeFloat(float value)
+		{
+			return float.IsNaN(value) || float.IsInfinity(value) ? 0f : value;
 		}
 
 		private void SendData()
