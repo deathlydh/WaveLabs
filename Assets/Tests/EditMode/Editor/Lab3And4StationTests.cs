@@ -1342,6 +1342,139 @@ namespace WaveProject.Tests.EditMode
 			Assert.DoesNotThrow(() => bareConn.Init(() => { }, () => { }, () => { }));
 		}
 
+		[Test]
+		public void PowerUnit_WaveguideSectionSwap_DocksSwapsMountsAndUpdatesChangeWiresUIView()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+
+			TextMeshProUGUI titleText = CreateTrackedGameObject("ChangeWiresTitleText").AddComponent<TextMeshProUGUI>();
+			SetField(rig.ChangeWiresUi, "_titleText", titleText);
+
+			Transform transitParent = CreateTrackedGameObject("WaveguideSections").transform;
+			Transform leftMount = CreateTrackedGameObject("LeftMountPoint").transform;
+			leftMount.position = new Vector3(-9.34f, 2.32f, -1.54f);
+			leftMount.rotation = Quaternion.Euler(0f, 180f, 0f);
+
+			Transform rightMount = CreateTrackedGameObject("RightMountPoint").transform;
+			rightMount.position = new Vector3(-9.34f, 2.32f, 1.87f);
+			rightMount.rotation = Quaternion.identity;
+
+			Transform genSection = CreateTrackedGameObject("GeneratorWaveguideSection").transform;
+			Transform recSection = CreateTrackedGameObject("ReceiverWaveguideSection").transform;
+
+			SetField(rig.PowerUnit, "_generatorWaveguideSection", genSection);
+			SetField(rig.PowerUnit, "_receiverWaveguideSection", recSection);
+			SetField(rig.PowerUnit, "_leftMountPoint", leftMount);
+			SetField(rig.PowerUnit, "_rightMountPoint", rightMount);
+			SetField(rig.PowerUnit, "_sectionsTransitParent", transitParent);
+
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+
+			// Initial forward state: Generator section docked on Left, Receiver section docked on Right
+			Assert.IsFalse(rig.Calculation.reversed);
+			Assert.AreSame(leftMount, genSection.parent);
+			Assert.AreSame(rightMount, recSection.parent);
+			Assert.Less(Vector3.Distance(genSection.position, leftMount.position), 1e-4f);
+			Assert.Less(Vector3.Distance(recSection.position, rightMount.position), 1e-4f);
+			StringAssert.Contains("Прямое включение", titleText.text);
+
+			// Confirm swap -> Reversed: sections exchange mount points cleanly
+			rig.PowerUnit.OpenChangeWiresMenu();
+			rig.ConfirmChangeButton.onClick.Invoke();
+			Assert.IsTrue(rig.Calculation.reversed);
+			Assert.IsTrue(rig.PowerUnit.IsInProcess);
+
+			Sequence seq = GetField<Sequence>(rig.PowerUnit, "_animationSequence");
+			Assert.IsNotNull(seq);
+			seq.Complete(withCallbacks: true);
+
+			Assert.IsFalse(rig.PowerUnit.IsInProcess);
+			Assert.AreSame(rightMount, genSection.parent);
+			Assert.AreSame(leftMount, recSection.parent);
+			Assert.Less(Vector3.Distance(genSection.position, rightMount.position), 1e-4f);
+			Assert.Less(Vector3.Distance(recSection.position, leftMount.position), 1e-4f);
+			StringAssert.Contains("Обратное включение", titleText.text);
+
+			// Swap back -> Forward: sections return to original mounts
+			rig.PowerUnit.OpenChangeWiresMenu();
+			rig.ConfirmChangeButton.onClick.Invoke();
+			Sequence backSeq = GetField<Sequence>(rig.PowerUnit, "_animationSequence");
+			Assert.IsNotNull(backSeq);
+			backSeq.Complete(withCallbacks: true);
+
+			Assert.IsFalse(rig.Calculation.reversed);
+			Assert.AreSame(leftMount, genSection.parent);
+			Assert.AreSame(rightMount, recSection.parent);
+			StringAssert.Contains("Прямое включение", titleText.text);
+		}
+
+		[Test]
+		public void Outline_LoadSmoothNormals_ClonesRuntimeMeshWithoutMutatingSourceMesh()
+		{
+			// Build a 2-submesh source mesh with empty UV4 to verify Outline never mutates it
+			Mesh sourceMesh = Track(new Mesh { name = "SourceTestMesh" });
+			sourceMesh.vertices = new[]
+			{
+				new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f),
+				new Vector3(0f, 0f, 1f), new Vector3(1f, 0f, 1f), new Vector3(0f, 1f, 1f)
+			};
+			sourceMesh.normals = new[]
+			{
+				Vector3.forward, Vector3.forward, Vector3.forward,
+				Vector3.back, Vector3.back, Vector3.back
+			};
+			sourceMesh.subMeshCount = 2;
+			sourceMesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+			sourceMesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+
+			Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default");
+			Material matA = Track(new Material(shader));
+			Material matB = Track(new Material(shader));
+
+			GameObject go1 = CreateTrackedGameObject("OutlineTest1");
+			MeshFilter mf1 = go1.AddComponent<MeshFilter>();
+			mf1.sharedMesh = sourceMesh;
+			MeshRenderer mr1 = go1.AddComponent<MeshRenderer>();
+			mr1.sharedMaterials = new[] { matA, matB };
+			Outline outline1 = go1.AddComponent<Outline>();
+
+			GameObject go2 = CreateTrackedGameObject("OutlineTest2");
+			MeshFilter mf2 = go2.AddComponent<MeshFilter>();
+			mf2.sharedMesh = sourceMesh;
+			MeshRenderer mr2 = go2.AddComponent<MeshRenderer>();
+			mr2.sharedMaterials = new[] { matA, matB };
+			Outline outline2 = go2.AddComponent<Outline>();
+
+			InvokeMethod(outline1, "Awake");
+			InvokeMethod(outline2, "Awake");
+
+			// Source mesh must remain 100% untouched (no UV4 written, no extra submesh appended)
+			Assert.AreEqual(0, sourceMesh.uv4.Length, "Outline must never write UV4 onto source Mesh asset.");
+			Assert.AreEqual(2, sourceMesh.subMeshCount, "Outline must never mutate subMeshCount on source Mesh asset.");
+
+			// Both MeshFilters must share a single DontSave runtime clone with smooth normals & combined submesh
+			Mesh runtimeClone = mf1.sharedMesh;
+			Assert.IsNotNull(runtimeClone);
+			Assert.AreNotSame(sourceMesh, runtimeClone);
+			Assert.AreSame(runtimeClone, mf2.sharedMesh, "Outline should cache and reuse the runtime mesh clone per source mesh.");
+			Assert.AreEqual(HideFlags.DontSave, runtimeClone.hideFlags);
+			Assert.AreEqual(3, runtimeClone.subMeshCount);
+
+			var smoothUvs = new List<Vector3>();
+			runtimeClone.GetUVs(3, smoothUvs);
+			Assert.AreEqual(sourceMesh.vertexCount, smoothUvs.Count);
+
+			// Destroying first Outline restores its MeshFilter but keeps shared clone alive for second Outline
+			InvokeMethod(outline1, "OnDestroy");
+			Assert.AreSame(sourceMesh, mf1.sharedMesh);
+			Assert.IsTrue(runtimeClone != null, "Shared runtime clone must remain alive while another Outline references it.");
+
+			// Destroying second Outline restores its MeshFilter and destroys the runtime clone cleanly
+			InvokeMethod(outline2, "OnDestroy");
+			Assert.AreSame(sourceMesh, mf2.sharedMesh);
+			Assert.IsTrue(runtimeClone == null, "Runtime clone should be destroyed once last Outline referencing it is destroyed.");
+		}
+
 		#endregion
 	}
 }

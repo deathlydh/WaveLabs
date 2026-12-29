@@ -1722,5 +1722,268 @@ namespace WaveProject.Tests.PlayMode
 		}
 
 		#endregion
+
+		#region 9. T6.4 — Lab4 Stand Rebuild (P6 Rear Cables, P7 Swapped Horns & Waveguide Sections) + P1b Receiver Scale
+
+		[UnityTest]
+		public IEnumerator P6_P7_Lab4_SwappedHorns_WaveguideSectionSwap_RearCables_RotationAndPhysics()
+		{
+			yield return LoadSceneAndTick("Lab4", 5);
+
+			Camera cam = Camera.main;
+			Assert.IsNotNull(cam, "Lab4: Camera.main is null.");
+
+			Component powerUnit = (Component)FindSingleRuntimeObject("WaveProject.PowerUnit");
+			object calculator = FindSingleRuntimeObject("WaveProject.Lab4Calculation");
+			object generator = FindSingleRuntimeObject("WaveProject.Station.Generator");
+			object receiver = FindSingleRuntimeObject("WaveProject.Station.Receiver");
+			Component cableRouter = (Component)FindSingleRuntimeObject("WaveProject.Lab4CableRouter");
+			Component changeWiresUi = GetField<Component>(powerUnit, "_changeWireUiView");
+			Assert.IsNotNull(changeWiresUi);
+
+			// 1. P7 Layout: rotatable pyramidal horn is on the LEFT of static conical ferrite horn in Camera.main viewport
+			Component rotatableAntenna = GetField<Component>(powerUnit, "_rotatableAntenna");
+			Assert.IsNotNull(rotatableAntenna, "Lab4: _rotatableAntenna is null.");
+
+			GameObject trumpetGo = GameObject.Find("[GAME]/Station/Elecrtowave trumpet");
+			Assert.IsNotNull(trumpetGo, "Lab4: Elecrtowave trumpet not found.");
+			Transform conicalHorn = trumpetGo.transform.Find("Circle.002");
+			Assert.IsNotNull(conicalHorn, "Lab4: Conical horn mesh Circle.002 not found.");
+
+			Vector3 leftHornWorld = rotatableAntenna.transform.position;
+			Vector3 rightHornWorld = conicalHorn.GetComponent<MeshRenderer>().bounds.center;
+			Vector3 leftVp = cam.WorldToViewportPoint(leftHornWorld);
+			Vector3 rightVp = cam.WorldToViewportPoint(rightHornWorld);
+
+			Assert.Greater(leftVp.z, 0f, "Left rotatable horn must be in front of Camera.main.");
+			Assert.Greater(rightVp.z, 0f, "Right static conical horn must be in front of Camera.main.");
+			Assert.Less(leftVp.x, rightVp.x,
+				$"P7 FAILURE: Rotatable horn (vp.x={leftVp.x:F3}) must be to the LEFT of static conical horn (vp.x={rightVp.x:F3}).");
+
+			// Verify RotateChecker DEG display sits near left horn and faces the camera
+			TMP_Text rotText = GetField<TMP_Text>(powerUnit, "_rotationText");
+			Assert.IsNotNull(rotText, "Lab4: PowerUnit._rotationText must be assigned.");
+			Vector3 checkerVp = cam.WorldToViewportPoint(rotText.transform.position);
+			Assert.Less(checkerVp.x, 0.5f, $"P7: RotateChecker display (vp.x={checkerVp.x:F3}) must sit on the left half of screen with the rotatable horn.");
+
+			// 2. P6 Cable non-occlusion check in Forward mode
+			AssertLab4CablesDoNotOccludePowerUnit(cam, powerUnit, cableRouter, "Forward");
+
+			// 3. Verify initial Forward section docking & ChangeWiresUIView text
+			Transform genSection = GetProperty<Transform>(powerUnit, "GeneratorWaveguideSection");
+			Transform recSection = GetProperty<Transform>(powerUnit, "ReceiverWaveguideSection");
+			Transform leftMount = GetProperty<Transform>(powerUnit, "LeftMountPoint");
+			Transform rightMount = GetProperty<Transform>(powerUnit, "RightMountPoint");
+			Assert.IsNotNull(genSection, "Lab4: GeneratorWaveguideSection must be assigned.");
+			Assert.IsNotNull(recSection, "Lab4: ReceiverWaveguideSection must be assigned.");
+			Assert.IsNotNull(leftMount, "Lab4: LeftMountPoint must be assigned.");
+			Assert.IsNotNull(rightMount, "Lab4: RightMountPoint must be assigned.");
+
+			Assert.IsFalse(GetField<bool>(calculator, "reversed"));
+			Assert.Less(Vector3.Distance(genSection.position, leftMount.position), 0.02f, "Forward: Generator section must be docked on LeftMountPoint.");
+			Assert.Less(Vector3.Distance(recSection.position, rightMount.position), 0.02f, "Forward: Receiver section must be docked on RightMountPoint.");
+
+			// Enable devices for physics ratio check
+			object freqHandle = GetField<object>(generator, "_frequencyHandle");
+			object dbHandle = GetField<object>(generator, "_DBWeakeningHandle");
+			object scaleHandle = GetField<object>(receiver, "_scaleFactorHandle");
+			object multHandle = GetField<object>(receiver, "_scaleMultiplierHandle");
+			object powerHandle = GetField<object>(powerUnit, "_powerHandle");
+
+			InvokeMethod(freqHandle, "SetDefaultValue", 9000f, 7500f, 10500f);
+			InvokeMethod(dbHandle, "SetDefaultValue", 60f, 20f, 80f);
+			InvokeMethod(scaleHandle, "SetDefaultValue", 1f, 0f, 2f);
+			InvokeMethod(multHandle, "SetDefaultValue", 1f);
+			InvokeMethod(powerHandle, "SetDefaultValue", 0.5f, 0f, 1f);
+			InvokeMethod(generator, "ToggleEnabling", true);
+			InvokeMethod(receiver, "TogglePower", true);
+			InvokeMethod(receiver, "ToggleZeroSetter", false);
+			InvokeMethod(powerUnit, "ToggleEnabling", true);
+			yield return null;
+			yield return null;
+
+			float beta = (float)InvokeMethod(powerUnit, "GetPolarizationAngle");
+			InvokeMethod(rotatableAntenna, "SetDefaultRotation", beta + 15f);
+			yield return null;
+			yield return null;
+			float forwardCalc = (float)InvokeMethod(calculator, "CalculateValue", 60f, 9000f);
+			Assert.Greater(forwardCalc, 0f);
+
+			// 4. P7 Waveguide section swap: Forward -> Reversed
+			InvokeMethod(powerUnit, "OpenChangeWiresMenu");
+			TMP_Text modalTitle = GetProperty<TMP_Text>(changeWiresUi, "TitleText");
+			Assert.IsNotNull(modalTitle, "ChangeWiresUIView._titleText must be bound.");
+			StringAssert.Contains("Прямое включение", modalTitle.text);
+
+			InvokeMethod(powerUnit, "ChangeWires");
+			Assert.IsTrue(GetField<bool>(calculator, "reversed"), "ChangeWires must set calculator.reversed = true.");
+
+			// Check P6 non-occlusion mid-animation too
+			float animStart = Time.time;
+			bool checkedMidFlight = false;
+			while (GetProperty<bool>(powerUnit, "IsInProcess") && Time.time - animStart < 6f)
+			{
+				if (!checkedMidFlight && Time.time - animStart > 0.75f)
+				{
+					AssertLab4CablesDoNotOccludePowerUnit(cam, powerUnit, cableRouter, "MidSwap_ForwardToReversed");
+					checkedMidFlight = true;
+				}
+				yield return null;
+			}
+
+			Assert.IsFalse(GetProperty<bool>(powerUnit, "IsInProcess"), "Waveguide swap animation should finish within timeout.");
+			yield return null;
+
+			// Verify both waveguide sections actually exchanged mounts
+			Assert.Less(Vector3.Distance(genSection.position, rightMount.position), 0.02f, "Reversed: Generator section must dock onto RightMountPoint.");
+			Assert.Less(Vector3.Distance(recSection.position, leftMount.position), 0.02f, "Reversed: Receiver section must dock onto LeftMountPoint.");
+			Assert.AreSame(rightMount, genSection.parent, "Reversed: Generator section must be parented to RightMountPoint.");
+			Assert.AreSame(leftMount, recSection.parent, "Reversed: Receiver section must be parented to LeftMountPoint.");
+			AssertLab4CablesDoNotOccludePowerUnit(cam, powerUnit, cableRouter, "Reversed");
+
+			// Verify physics ratio reversed / forward == 10^(gamma/10)
+			float reversedCalc = (float)InvokeMethod(calculator, "CalculateValue", 60f, 9000f);
+			float gammaDb = GetProperty<float>(calculator, "FerriteAttenuationDiffDb");
+			double expectedRatio = Math.Pow(10.0, gammaDb / 10.0);
+			Assert.AreEqual(expectedRatio, reversedCalc / forwardCalc, expectedRatio * 1e-3,
+				$"Lab4 reversed/forward ratio must remain 10^(gamma/10) after stand rebuild (gamma={gammaDb:F2} dB).");
+
+			// 5. Left horn rotation 0 / 90 / 180 / 270 deg updates GetRotation(), _rotationText, docked section stays flush, and P6 holds
+			foreach (float deg in new[] { 0f, 90f, 180f, 270f })
+			{
+				InvokeMethod(rotatableAntenna, "SetDefaultRotation", deg);
+				yield return null;
+				yield return null;
+
+				float reportedDeg = (float)InvokeMethod(powerUnit, "GetRotation");
+				Assert.AreEqual(deg, reportedDeg, 0.25f, $"Left horn GetRotation mismatch at {deg} deg.");
+				Assert.AreEqual($"{Mathf.RoundToInt(deg)}", rotText.text, $"RotateChecker _rotationText mismatch at {deg} deg.");
+				Assert.Less(Vector3.Distance(recSection.position, leftMount.position), 0.01f,
+					$"Docked waveguide section drifted off LeftMountPoint at {deg} deg.");
+				AssertLab4CablesDoNotOccludePowerUnit(cam, powerUnit, cableRouter, $"Reversed_Horn_{deg}deg");
+			}
+
+			// 6. Swap back Reversed -> Forward
+			InvokeMethod(powerUnit, "OpenChangeWiresMenu");
+			StringAssert.Contains("Обратное включение", modalTitle.text);
+			InvokeMethod(powerUnit, "ChangeWires");
+			Assert.IsFalse(GetField<bool>(calculator, "reversed"), "Second ChangeWires must restore calculator.reversed = false.");
+
+			animStart = Time.time;
+			while (GetProperty<bool>(powerUnit, "IsInProcess") && Time.time - animStart < 6f)
+			{
+				yield return null;
+			}
+
+			Assert.IsFalse(GetProperty<bool>(powerUnit, "IsInProcess"), "Second waveguide swap animation should finish within timeout.");
+			yield return null;
+
+			Assert.Less(Vector3.Distance(genSection.position, leftMount.position), 0.02f, "Restored Forward: Generator section must return to LeftMountPoint.");
+			Assert.Less(Vector3.Distance(recSection.position, rightMount.position), 0.02f, "Restored Forward: Receiver section must return to RightMountPoint.");
+			AssertLab4CablesDoNotOccludePowerUnit(cam, powerUnit, cableRouter, "RestoredForward");
+
+			AssertNoCapturedErrors("P6_P7_Lab4_SwappedHorns_WaveguideSectionSwap_RearCables_RotationAndPhysics");
+		}
+
+		[UnityTest]
+		public IEnumerator P1b_AllFourLabs_ReceiverHasCalibratedAnalogScaleWithoutCollider()
+		{
+			foreach (string sceneName in new[] { "Lab1", "Lab2", "Lab3", "Lab4" })
+			{
+				yield return LoadSceneAndTick(sceneName, 5);
+
+				Component receiver = (Component)FindSingleRuntimeObject("WaveProject.Station.Receiver");
+				Transform scaleQuad = receiver.transform.Find("Model/Receiver/ReceiverScale");
+				Assert.IsNotNull(scaleQuad, $"{sceneName}: Receiver/Model/Receiver/ReceiverScale missing (P1b).");
+				Assert.IsTrue(scaleQuad.gameObject.activeInHierarchy, $"{sceneName}: ReceiverScale must be active.");
+				Assert.IsNull(scaleQuad.GetComponent<Collider>(), $"{sceneName}: ReceiverScale must not have a Collider.");
+
+				MeshRenderer mr = scaleQuad.GetComponent<MeshRenderer>();
+				Assert.IsNotNull(mr);
+				Assert.IsNotNull(mr.sharedMaterial, $"{sceneName}: ReceiverScale material missing.");
+				Assert.IsNotNull(mr.sharedMaterial.GetTexture("_BaseMap"), $"{sceneName}: ReceiverScale _BaseMap texture missing.");
+			}
+
+			AssertNoCapturedErrors("P1b_AllFourLabs_ReceiverHasCalibratedAnalogScaleWithoutCollider");
+		}
+
+		private static void AssertLab4CablesDoNotOccludePowerUnit(Camera cam, Component powerUnit, Component cableRouter, string context)
+		{
+			Transform puCube = powerUnit.transform.Find("Model/Cube");
+			Transform puAmmeter = powerUnit.transform.Find("Model/Cube.006");
+			Transform puDisplay = powerUnit.transform.Find("Model/TextWindow");
+			Assert.IsNotNull(puCube);
+			Assert.IsNotNull(puAmmeter);
+			Assert.IsNotNull(puDisplay);
+
+			float frontPlaneX = puCube.GetComponent<MeshRenderer>().bounds.max.x;
+			Rect ammeterRect = ComputeViewportRect(cam, puAmmeter.GetComponent<MeshRenderer>().bounds);
+			Rect displayRect = ComputeViewportRect(cam, puDisplay.GetComponent<MeshRenderer>().bounds);
+
+			string[] tubeProps = { "GeneratorTube", "ReceiverTube", "CoilTube" };
+			foreach (string propName in tubeProps)
+			{
+				Component tube = GetProperty<Component>(cableRouter, propName);
+				Assert.IsNotNull(tube, $"[{context}] Lab4CableRouter.{propName} is null.");
+				Vector3[] positions = GetProperty<Vector3[]>(tube, "Positions");
+				bool useWorld = GetProperty<bool>(tube, "UseWorldSpace");
+				Assert.IsNotNull(positions, $"[{context}] {propName}.Positions is null.");
+				Assert.Greater(positions.Length, 4, $"[{context}] {propName} should have rendered spline segments.");
+				MeshFilter tubeMf = tube.GetComponent<MeshFilter>();
+				Assert.IsNotNull(tubeMf, $"[{context}] {propName} missing MeshFilter.");
+				Assert.IsNotNull(tubeMf.sharedMesh, $"[{context}] {propName} missing rendered Mesh.");
+				Assert.Greater(tubeMf.sharedMesh.GetIndexCount(0), 0u, $"[{context}] {propName} rendered Mesh must have non-zero triangles.");
+
+				for (int i = 0; i < positions.Length; i++)
+				{
+					Vector3 wp = useWorld ? positions[i] : tube.transform.TransformPoint(positions[i]);
+					// Only points physically in front of PowerUnit's front panel could ever occlude it
+					if (wp.x <= frontPlaneX - 0.02f)
+					{
+						continue;
+					}
+
+					Vector3 vp = cam.WorldToViewportPoint(wp);
+					if (vp.z <= 0f)
+					{
+						continue;
+					}
+
+					Vector2 pt2d = new Vector2(vp.x, vp.y);
+					Assert.IsFalse(ammeterRect.Contains(pt2d),
+						$"P6 FAILURE [{context}]: {propName}[{i}] at world {wp} (vp={pt2d}) occludes PowerUnit ammeter ({ammeterRect}).");
+					Assert.IsFalse(displayRect.Contains(pt2d),
+						$"P6 FAILURE [{context}]: {propName}[{i}] at world {wp} (vp={pt2d}) occludes PowerUnit digital display ({displayRect}).");
+				}
+			}
+		}
+
+		private static Rect ComputeViewportRect(Camera cam, Bounds b)
+		{
+			Vector3[] corners =
+			{
+				new Vector3(b.min.x, b.min.y, b.min.z), new Vector3(b.max.x, b.min.y, b.min.z),
+				new Vector3(b.min.x, b.max.y, b.min.z), new Vector3(b.max.x, b.max.y, b.min.z),
+				new Vector3(b.min.x, b.min.y, b.max.z), new Vector3(b.max.x, b.min.y, b.max.z),
+				new Vector3(b.min.x, b.max.y, b.max.z), new Vector3(b.max.x, b.max.y, b.max.z)
+			};
+
+			float minX = float.MaxValue;
+			float maxX = float.MinValue;
+			float minY = float.MaxValue;
+			float maxY = float.MinValue;
+			for (int i = 0; i < corners.Length; i++)
+			{
+				Vector3 vp = cam.WorldToViewportPoint(corners[i]);
+				minX = Mathf.Min(minX, vp.x);
+				maxX = Mathf.Max(maxX, vp.x);
+				minY = Mathf.Min(minY, vp.y);
+				maxY = Mathf.Max(maxY, vp.y);
+			}
+
+			return Rect.MinMaxRect(minX, minY, maxX, maxY);
+		}
+
+		#endregion
 	}
 }

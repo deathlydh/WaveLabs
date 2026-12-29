@@ -65,6 +65,9 @@ namespace WaveProject
 		private InteractableButton _wireChanger;
 
 		[SerializeField]
+		private InteractableButton[] _extraWireChangers;
+
+		[SerializeField]
 		private ChangeWiresUIView _changeWireUiView;
 
 		[SerializeField]
@@ -85,6 +88,37 @@ namespace WaveProject
 
 		[SerializeField]
 		public GameObject ReceiverWire;
+
+		[Header("Waveguide Section Swap (Lab 4 P7)")]
+		[SerializeField]
+		private Transform _generatorWaveguideSection;
+
+		[SerializeField]
+		private Transform _receiverWaveguideSection;
+
+		[SerializeField]
+		private Transform _leftMountPoint;
+
+		[SerializeField]
+		private Transform _rightMountPoint;
+
+		[SerializeField]
+		private Transform _sectionsTransitParent;
+
+		[SerializeField]
+		private float _sectionDetachDistance = 0.24f;
+
+		[SerializeField]
+		private float _transitBackX = -9.98f;
+
+		[SerializeField]
+		private float _generatorTransitY = 2.66f;
+
+		[SerializeField]
+		private float _receiverTransitY = 2.42f;
+
+		[SerializeField]
+		private Lab4CableRouter _cableRouter;
 
 		private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
 
@@ -110,6 +144,18 @@ namespace WaveProject
 
 		public bool IsEnable => _isEnable;
 
+		public bool IsReversed => calculator != null && calculator.reversed;
+
+		public bool IsInProcess => _inProcess;
+
+		public Transform GeneratorWaveguideSection => _generatorWaveguideSection;
+
+		public Transform ReceiverWaveguideSection => _receiverWaveguideSection;
+
+		public Transform LeftMountPoint => _leftMountPoint;
+
+		public Transform RightMountPoint => _rightMountPoint;
+
 		/// <summary>
 		/// Single source of truth for Lab 4 initial polarization angle theta_init in [110, 130] deg.
 		/// </summary>
@@ -120,6 +166,12 @@ namespace WaveProject
 			(Lab4Math.IsFinite(startPolarizationAngle) && startPolarizationAngle > 0f);
 
 		public float CurrentAmp => _currentPower;
+
+		private bool HasWaveguideSections =>
+			_generatorWaveguideSection != null &&
+			_receiverWaveguideSection != null &&
+			_leftMountPoint != null &&
+			_rightMountPoint != null;
 
 		public void Init()
 		{
@@ -139,19 +191,19 @@ namespace WaveProject
 
 			UpdateRotationText();
 
-			if (_wireChanger != null)
+			InitWireChangerButton(_wireChanger);
+			if (_extraWireChangers != null)
 			{
-				_wireChanger.Init();
-				if (_wireChanger.Clicked != null)
+				for (int i = 0; i < _extraWireChangers.Length; i++)
 				{
-					_wireChanger.Clicked.RemoveListener(OpenChangeWiresMenu);
-					_wireChanger.Clicked.AddListener(OpenChangeWiresMenu);
+					InitWireChangerButton(_extraWireChangers[i]);
 				}
 			}
 
 			if (_changeWireUiView != null)
 			{
 				_changeWireUiView.Init(ChangeWires, Cancel);
+				_changeWireUiView.SetReversedState(IsReversed);
 			}
 
 			if (_powerHandle != null)
@@ -184,7 +236,29 @@ namespace WaveProject
 			GeneratorWirePath?.Reverse();
 			ReceiverWirePath?.Reverse();
 
+			if (HasWaveguideSections)
+			{
+				DockSectionsImmediate(IsReversed);
+			}
+
+			_cableRouter?.UpdateAllCables();
+
 			StartCoroutine(AimForResultValue());
+		}
+
+		private void InitWireChangerButton(InteractableButton button)
+		{
+			if (button == null)
+			{
+				return;
+			}
+
+			button.Init();
+			if (button.Clicked != null)
+			{
+				button.Clicked.RemoveListener(OpenChangeWiresMenu);
+				button.Clicked.AddListener(OpenChangeWiresMenu);
+			}
 		}
 
 		private void LoadData()
@@ -330,6 +404,7 @@ namespace WaveProject
 
 			if (_changeWireUiView != null)
 			{
+				_changeWireUiView.SetReversedState(IsReversed);
 				_changeWireUiView.gameObject.SetActive(true);
 			}
 
@@ -363,25 +438,175 @@ namespace WaveProject
 				calculator.reversed = !calculator.reversed;
 			}
 
+			bool targetReversed = IsReversed;
+			if (_changeWireUiView != null)
+			{
+				_changeWireUiView.SetReversedState(targetReversed);
+			}
+
 			GeneratorWirePath?.Reverse();
 			ReceiverWirePath?.Reverse();
 
 			_animationSequence?.Kill();
 			_animationSequence = DOTween.Sequence();
 
-			if (GeneratorWire != null && GeneratorWirePath != null && GeneratorWirePath.Count > 0)
+			if (HasWaveguideSections)
 			{
-				Vector3[] generatorWaypoints = GeneratorWirePath.Select(a => a.transform.position).ToArray();
-				_animationSequence.Insert(0f, GeneratorWire.transform.DOPath(generatorWaypoints, animationTime, PathType.CatmullRom));
+				BuildWaveguideSwapSequence(_animationSequence, targetReversed);
 			}
-
-			if (ReceiverWire != null && ReceiverWirePath != null && ReceiverWirePath.Count > 0)
+			else
 			{
-				Vector3[] receiverWaypoints = ReceiverWirePath.Select(a => a.transform.position).ToArray();
-				_animationSequence.Insert(0f, ReceiverWire.transform.DOPath(receiverWaypoints, animationTime, PathType.CatmullRom));
+				if (GeneratorWire != null && GeneratorWirePath != null && GeneratorWirePath.Count > 0)
+				{
+					Vector3[] generatorWaypoints = GeneratorWirePath.Select(a => a.transform.position).ToArray();
+					_animationSequence.Insert(0f, GeneratorWire.transform.DOPath(generatorWaypoints, animationTime, PathType.CatmullRom));
+				}
+
+				if (ReceiverWire != null && ReceiverWirePath != null && ReceiverWirePath.Count > 0)
+				{
+					Vector3[] receiverWaypoints = ReceiverWirePath.Select(a => a.transform.position).ToArray();
+					_animationSequence.Insert(0f, ReceiverWire.transform.DOPath(receiverWaypoints, animationTime, PathType.CatmullRom));
+				}
 			}
 
 			_animationSequence.OnKill(() => _inProcess = false);
+		}
+
+		private void BuildWaveguideSwapSequence(Sequence sequence, bool targetReversed)
+		{
+			Transform transitParent = _sectionsTransitParent != null ? _sectionsTransitParent : transform.parent;
+			_generatorWaveguideSection.SetParent(transitParent, worldPositionStays: true);
+			_receiverWaveguideSection.SetParent(transitParent, worldPositionStays: true);
+
+			Transform genTargetMount = targetReversed ? _rightMountPoint : _leftMountPoint;
+			Transform recTargetMount = targetReversed ? _leftMountPoint : _rightMountPoint;
+
+			float total = Mathf.Max(0.25f, animationTime);
+			float detachTime = total * 0.22f;
+			float transitTime = total * 0.56f;
+			float dockTime = total * 0.22f;
+
+			AppendSectionSwapTweens(
+				sequence,
+				_generatorWaveguideSection,
+				genTargetMount,
+				_transitBackX,
+				_generatorTransitY,
+				detachTime,
+				transitTime,
+				dockTime);
+
+			AppendSectionSwapTweens(
+				sequence,
+				_receiverWaveguideSection,
+				recTargetMount,
+				_transitBackX - 0.14f,
+				_receiverTransitY,
+				detachTime,
+				transitTime,
+				dockTime);
+
+			sequence.OnUpdate(() => _cableRouter?.UpdateAllCables());
+			sequence.OnComplete(() =>
+			{
+				DockSectionsImmediate(targetReversed);
+				_cableRouter?.UpdateAllCables();
+			});
+		}
+
+		private void AppendSectionSwapTweens(
+			Sequence sequence,
+			Transform section,
+			Transform targetMount,
+			float transitX,
+			float transitY,
+			float detachTime,
+			float transitTime,
+			float dockTime)
+		{
+			Vector3 startPos = section.position;
+			Vector3 detachPos = startPos + section.forward * _sectionDetachDistance;
+			Vector3 approachPos = targetMount.position + targetMount.forward * _sectionDetachDistance;
+
+			float midZ = (detachPos.z + approachPos.z) * 0.5f;
+			Vector3 midBackPos = new Vector3(transitX, transitY, midZ);
+			Vector3 preBackPos = new Vector3(
+				Mathf.Min(detachPos.x - 0.35f, transitX + 0.10f),
+				Mathf.Lerp(detachPos.y, transitY, 0.75f),
+				Mathf.Lerp(detachPos.z, midZ, 0.35f));
+			Vector3 postBackPos = new Vector3(
+				Mathf.Min(approachPos.x - 0.35f, transitX + 0.10f),
+				Mathf.Lerp(approachPos.y, transitY, 0.75f),
+				Mathf.Lerp(midZ, approachPos.z, 0.65f));
+
+			// Phase 1: Axial detach straight back off current flange
+			sequence.Insert(0f, section.DOMove(detachPos, detachTime).SetEase(Ease.OutCubic));
+
+			// Phase 2: Smooth arc strictly behind PowerUnit front face and above PowerUnit body + 180 deg turn
+			Vector3[] transitWaypoints = { preBackPos, midBackPos, postBackPos, approachPos };
+			sequence.Insert(detachTime, section.DOPath(transitWaypoints, transitTime, PathType.CatmullRom).SetEase(Ease.InOutSine));
+
+			Quaternion startRot = section.rotation;
+			float rotProgress = 0f;
+			sequence.Insert(
+				detachTime,
+				DOTween.To(
+					() => rotProgress,
+					t =>
+					{
+						rotProgress = t;
+						if (section != null && targetMount != null)
+						{
+							section.rotation = Quaternion.Slerp(startRot, targetMount.rotation, t);
+						}
+					},
+					1f,
+					transitTime).SetEase(Ease.InOutSine));
+
+			// Phase 3: Axial dock onto live target mount pose (stays exact even if left horn rotated mid-swap)
+			float dockProgress = 0f;
+			sequence.Insert(
+				detachTime + transitTime,
+				DOTween.To(
+					() => dockProgress,
+					t =>
+					{
+						dockProgress = t;
+						if (section != null && targetMount != null)
+						{
+							Vector3 liveApproach = targetMount.position + targetMount.forward * _sectionDetachDistance;
+							section.position = Vector3.Lerp(liveApproach, targetMount.position, t);
+							section.rotation = targetMount.rotation;
+						}
+					},
+					1f,
+					dockTime).SetEase(Ease.InCubic));
+		}
+
+		public void DockSectionsImmediate(bool reversedState)
+		{
+			if (!HasWaveguideSections)
+			{
+				return;
+			}
+
+			Transform genMount = reversedState ? _rightMountPoint : _leftMountPoint;
+			Transform recMount = reversedState ? _leftMountPoint : _rightMountPoint;
+
+			DockSectionToMount(_generatorWaveguideSection, genMount);
+			DockSectionToMount(_receiverWaveguideSection, recMount);
+		}
+
+		private static void DockSectionToMount(Transform section, Transform mount)
+		{
+			if (section == null || mount == null)
+			{
+				return;
+			}
+
+			section.SetParent(mount, worldPositionStays: false);
+			section.localPosition = Vector3.zero;
+			section.localRotation = Quaternion.identity;
 		}
 
 		private void Cancel()

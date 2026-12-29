@@ -21,7 +21,87 @@ public class Outline : MonoBehaviour
 		public List<Vector3> data;
 	}
 
-	private static HashSet<Mesh> registeredMeshes = new HashSet<Mesh>();
+	private readonly struct MeshCacheKey : IEquatable<MeshCacheKey>
+	{
+		public readonly Mesh SourceMesh;
+		public readonly bool CombineSubmeshes;
+		public readonly bool IsSkinned;
+
+		public MeshCacheKey(Mesh sourceMesh, bool combineSubmeshes, bool isSkinned)
+		{
+			SourceMesh = sourceMesh;
+			CombineSubmeshes = combineSubmeshes;
+			IsSkinned = isSkinned;
+		}
+
+		public bool Equals(MeshCacheKey other)
+		{
+			return ReferenceEquals(SourceMesh, other.SourceMesh)
+				&& CombineSubmeshes == other.CombineSubmeshes
+				&& IsSkinned == other.IsSkinned;
+		}
+
+		public override bool Equals(object obj)
+		{
+			return obj is MeshCacheKey other && Equals(other);
+		}
+
+		public override int GetHashCode()
+		{
+			unchecked
+			{
+				int hash = SourceMesh != null ? SourceMesh.GetInstanceID() : 0;
+				hash = (hash * 397) ^ CombineSubmeshes.GetHashCode();
+				hash = (hash * 397) ^ IsSkinned.GetHashCode();
+				return hash;
+			}
+		}
+	}
+
+	private struct MeshBinding
+	{
+		public MeshFilter MeshFilter;
+		public SkinnedMeshRenderer SkinnedRenderer;
+		public Mesh OriginalMesh;
+		public Mesh RuntimeMesh;
+	}
+
+	private static readonly Dictionary<MeshCacheKey, Mesh> s_runtimeMeshes = new Dictionary<MeshCacheKey, Mesh>();
+	private static readonly Dictionary<Mesh, MeshCacheKey> s_runtimeToKey = new Dictionary<Mesh, MeshCacheKey>();
+	private static readonly Dictionary<Mesh, int> s_runtimeRefCounts = new Dictionary<Mesh, int>();
+
+	[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+	private static void ResetRuntimeMeshCache()
+	{
+		foreach (var kvp in s_runtimeMeshes)
+		{
+			if (kvp.Value != null)
+			{
+				DestroyMeshSafe(kvp.Value);
+			}
+		}
+
+		s_runtimeMeshes.Clear();
+		s_runtimeToKey.Clear();
+		s_runtimeRefCounts.Clear();
+	}
+
+	private static void DestroyMeshSafe(Mesh mesh)
+	{
+		if (mesh == null)
+		{
+			return;
+		}
+
+		if (Application.isPlaying)
+		{
+			Destroy(mesh);
+		}
+		else
+		{
+			DestroyImmediate(mesh);
+		}
+	}
 
 	[SerializeField]
 	private Mode outlineMode;
@@ -43,6 +123,8 @@ public class Outline : MonoBehaviour
 	private List<ListVector3> bakeValues = new List<ListVector3>();
 
 	private Renderer[] renderers;
+
+	private readonly List<MeshBinding> meshBindings = new List<MeshBinding>();
 
 	private Material outlineMaskMaterial;
 
@@ -97,8 +179,18 @@ public class Outline : MonoBehaviour
 
 	private void OnEnable()
 	{
+		if (renderers == null || outlineMaskMaterial == null || outlineFillMaterial == null)
+		{
+			return;
+		}
+
 		foreach (var renderer in renderers)
 		{
+			if (renderer == null)
+			{
+				continue;
+			}
+
 			var materials = renderer.sharedMaterials.ToList();
 
 			materials.Add(outlineMaskMaterial);
@@ -135,8 +227,18 @@ public class Outline : MonoBehaviour
 
 	private void OnDisable()
 	{
+		if (renderers == null || outlineMaskMaterial == null || outlineFillMaterial == null)
+		{
+			return;
+		}
+
 		foreach (var renderer in renderers)
 		{
+			if (renderer == null)
+			{
+				continue;
+			}
+
 			var materials = renderer.sharedMaterials.ToList();
 
 			materials.Remove(outlineMaskMaterial);
@@ -148,8 +250,31 @@ public class Outline : MonoBehaviour
 
 	private void OnDestroy()
 	{
-		Destroy(outlineMaskMaterial);
-		Destroy(outlineFillMaterial);
+		ReleaseRuntimeMeshes();
+
+		if (outlineMaskMaterial != null)
+		{
+			if (Application.isPlaying)
+			{
+				Destroy(outlineMaskMaterial);
+			}
+			else
+			{
+				DestroyImmediate(outlineMaskMaterial);
+			}
+		}
+
+		if (outlineFillMaterial != null)
+		{
+			if (Application.isPlaying)
+			{
+				Destroy(outlineFillMaterial);
+			}
+			else
+			{
+				DestroyImmediate(outlineFillMaterial);
+			}
+		}
 	}
 
 	private void Bake()
@@ -158,6 +283,11 @@ public class Outline : MonoBehaviour
 
 		foreach (var meshFilter in GetComponentsInChildren<MeshFilter>())
 		{
+			if (meshFilter == null || meshFilter.sharedMesh == null || !meshFilter.sharedMesh.isReadable)
+			{
+				continue;
+			}
+
 			if (!bakedMeshes.Add(meshFilter.sharedMesh))
 			{
 				continue;
@@ -174,35 +304,176 @@ public class Outline : MonoBehaviour
 	{
 		foreach (var meshFilter in GetComponentsInChildren<MeshFilter>())
 		{
-			if (!registeredMeshes.Add(meshFilter.sharedMesh))
+			if (meshFilter == null || meshFilter.sharedMesh == null)
 			{
 				continue;
 			}
 
-			var index = bakeKeys.IndexOf(meshFilter.sharedMesh);
-			var smoothNormals = (index >= 0) ? bakeValues[index].data : SmoothNormals(meshFilter.sharedMesh);
-
-			meshFilter.sharedMesh.SetUVs(3, smoothNormals);
+			Mesh currentMesh = meshFilter.sharedMesh;
+			if (s_runtimeToKey.TryGetValue(currentMesh, out MeshCacheKey existingKey))
+			{
+				IncrementRuntimeRefCount(currentMesh);
+				meshBindings.Add(new MeshBinding
+				{
+					MeshFilter = meshFilter,
+					OriginalMesh = existingKey.SourceMesh,
+					RuntimeMesh = currentMesh
+				});
+				continue;
+			}
 
 			var renderer = meshFilter.GetComponent<Renderer>();
+			bool shouldCombine = renderer != null && ShouldCombineSubmeshes(currentMesh, renderer.sharedMaterials);
+			var key = new MeshCacheKey(currentMesh, shouldCombine, isSkinned: false);
 
-			if (renderer != null)
+			Mesh runtimeMesh = GetOrCreateRuntimeMesh(key, currentMesh, isSkinned: false, shouldCombine);
+			if (runtimeMesh == null)
 			{
-				CombineSubmeshes(meshFilter.sharedMesh, renderer.sharedMaterials);
+				continue;
 			}
+
+			meshFilter.sharedMesh = runtimeMesh;
+			meshBindings.Add(new MeshBinding
+			{
+				MeshFilter = meshFilter,
+				OriginalMesh = currentMesh,
+				RuntimeMesh = runtimeMesh
+			});
 		}
 
 		foreach (var skinnedMeshRenderer in GetComponentsInChildren<SkinnedMeshRenderer>())
 		{
-			if (!registeredMeshes.Add(skinnedMeshRenderer.sharedMesh))
+			if (skinnedMeshRenderer == null || skinnedMeshRenderer.sharedMesh == null)
 			{
 				continue;
 			}
 
-			skinnedMeshRenderer.sharedMesh.uv4 = new Vector2[skinnedMeshRenderer.sharedMesh.vertexCount];
+			Mesh currentMesh = skinnedMeshRenderer.sharedMesh;
+			if (s_runtimeToKey.TryGetValue(currentMesh, out MeshCacheKey existingKey))
+			{
+				IncrementRuntimeRefCount(currentMesh);
+				meshBindings.Add(new MeshBinding
+				{
+					SkinnedRenderer = skinnedMeshRenderer,
+					OriginalMesh = existingKey.SourceMesh,
+					RuntimeMesh = currentMesh
+				});
+				continue;
+			}
 
-			CombineSubmeshes(skinnedMeshRenderer.sharedMesh, skinnedMeshRenderer.sharedMaterials);
+			bool shouldCombine = ShouldCombineSubmeshes(currentMesh, skinnedMeshRenderer.sharedMaterials);
+			var key = new MeshCacheKey(currentMesh, shouldCombine, isSkinned: true);
+
+			Mesh runtimeMesh = GetOrCreateRuntimeMesh(key, currentMesh, isSkinned: true, shouldCombine);
+			if (runtimeMesh == null)
+			{
+				continue;
+			}
+
+			skinnedMeshRenderer.sharedMesh = runtimeMesh;
+			meshBindings.Add(new MeshBinding
+			{
+				SkinnedRenderer = skinnedMeshRenderer,
+				OriginalMesh = currentMesh,
+				RuntimeMesh = runtimeMesh
+			});
 		}
+	}
+
+	private Mesh GetOrCreateRuntimeMesh(MeshCacheKey key, Mesh sourceMesh, bool isSkinned, bool shouldCombine)
+	{
+		if (s_runtimeMeshes.TryGetValue(key, out Mesh cachedMesh) && cachedMesh != null)
+		{
+			IncrementRuntimeRefCount(cachedMesh);
+			return cachedMesh;
+		}
+
+		// Never mutate the project asset sharedMesh directly; operate strictly on a DontSave runtime clone.
+		Mesh runtimeMesh = Instantiate(sourceMesh);
+		runtimeMesh.name = $"{sourceMesh.name} (Outline Instance)";
+		runtimeMesh.hideFlags = HideFlags.DontSave;
+
+		if (isSkinned)
+		{
+			runtimeMesh.uv4 = new Vector2[runtimeMesh.vertexCount];
+		}
+		else
+		{
+			var index = bakeKeys.IndexOf(sourceMesh);
+			if (index >= 0)
+			{
+				runtimeMesh.SetUVs(3, bakeValues[index].data);
+			}
+			else if (sourceMesh.isReadable)
+			{
+				runtimeMesh.SetUVs(3, SmoothNormals(sourceMesh));
+			}
+		}
+
+		if (shouldCombine && sourceMesh.isReadable)
+		{
+			CombineSubmeshes(runtimeMesh);
+		}
+
+		s_runtimeMeshes[key] = runtimeMesh;
+		s_runtimeToKey[runtimeMesh] = key;
+		s_runtimeRefCounts[runtimeMesh] = 1;
+		return runtimeMesh;
+	}
+
+	private static void IncrementRuntimeRefCount(Mesh runtimeMesh)
+	{
+		if (s_runtimeRefCounts.TryGetValue(runtimeMesh, out int count))
+		{
+			s_runtimeRefCounts[runtimeMesh] = count + 1;
+		}
+		else
+		{
+			s_runtimeRefCounts[runtimeMesh] = 1;
+		}
+	}
+
+	private void ReleaseRuntimeMeshes()
+	{
+		for (int i = 0; i < meshBindings.Count; i++)
+		{
+			MeshBinding binding = meshBindings[i];
+
+			if (binding.MeshFilter != null && binding.MeshFilter.sharedMesh == binding.RuntimeMesh && binding.OriginalMesh != null)
+			{
+				binding.MeshFilter.sharedMesh = binding.OriginalMesh;
+			}
+
+			if (binding.SkinnedRenderer != null && binding.SkinnedRenderer.sharedMesh == binding.RuntimeMesh && binding.OriginalMesh != null)
+			{
+				binding.SkinnedRenderer.sharedMesh = binding.OriginalMesh;
+			}
+
+			if (binding.RuntimeMesh != null && s_runtimeRefCounts.TryGetValue(binding.RuntimeMesh, out int count))
+			{
+				count--;
+				if (count <= 0)
+				{
+					s_runtimeRefCounts.Remove(binding.RuntimeMesh);
+					if (s_runtimeToKey.TryGetValue(binding.RuntimeMesh, out MeshCacheKey key))
+					{
+						s_runtimeToKey.Remove(binding.RuntimeMesh);
+						if (s_runtimeMeshes.TryGetValue(key, out Mesh mapped) && ReferenceEquals(mapped, binding.RuntimeMesh))
+						{
+							s_runtimeMeshes.Remove(key);
+						}
+					}
+
+					DestroyMeshSafe(binding.RuntimeMesh);
+				}
+				else
+				{
+					s_runtimeRefCounts[binding.RuntimeMesh] = count;
+				}
+			}
+		}
+
+		meshBindings.Clear();
 	}
 
 	private List<Vector3> SmoothNormals(Mesh mesh)
@@ -236,18 +507,28 @@ public class Outline : MonoBehaviour
 		return smoothNormals;
 	}
 
-	private void CombineSubmeshes(Mesh mesh, Material[] materials)
+	private static bool ShouldCombineSubmeshes(Mesh mesh, Material[] materials)
 	{
+		if (mesh == null || materials == null)
+		{
+			return false;
+		}
+
 		if (mesh.subMeshCount == 1)
 		{
-			return;
+			return false;
 		}
 
 		if (mesh.subMeshCount > materials.Length)
 		{
-			return;
+			return false;
 		}
 
+		return true;
+	}
+
+	private void CombineSubmeshes(Mesh mesh)
+	{
 		mesh.subMeshCount++;
 		mesh.SetTriangles(mesh.triangles, mesh.subMeshCount - 1);
 	}

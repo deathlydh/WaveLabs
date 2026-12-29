@@ -29,6 +29,10 @@ public class TubeRenderer : MonoBehaviour
 
 	private MeshRenderer _meshRenderer;
 
+	public Vector3[] Positions => _positions;
+
+	public bool UseWorldSpace => _useWorldSpace;
+
 	public Material material
 	{
 		get
@@ -55,7 +59,13 @@ public class TubeRenderer : MonoBehaviour
 			_meshRenderer = gameObject.AddComponent<MeshRenderer>();
 		}
 
-		_mesh = new Mesh();
+		if (_mesh == null)
+		{
+			_mesh = new Mesh();
+			_mesh.hideFlags = HideFlags.DontSave;
+			_vertices = null;
+		}
+
 		_meshFilter.mesh = _mesh;
 	}
 
@@ -117,6 +127,7 @@ public class TubeRenderer : MonoBehaviour
 		if (_mesh == null)
 		{
 			_mesh = new Mesh();
+			_mesh.hideFlags = HideFlags.DontSave;
 		}
 
 		if (_positions == null || _positions.Length <= 1)
@@ -125,25 +136,22 @@ public class TubeRenderer : MonoBehaviour
 		}
 
 		int verticesLength = _sides * _positions.Length;
-		if (_vertices == null || _vertices.Length != verticesLength)
+		bool needsTopology = _vertices == null
+			|| _vertices.Length != verticesLength
+			|| _mesh.vertexCount != verticesLength
+			|| _mesh.subMeshCount == 0
+			|| _mesh.GetIndexCount(0) == 0;
+		if (needsTopology)
 		{
 			_vertices = new Vector3[verticesLength];
 
 			int[] indices = GenerateIndices();
 			Vector2[] uvs = GenerateUVs();
 
-			if (verticesLength > _mesh.vertexCount)
-			{
-				_mesh.vertices = _vertices;
-				_mesh.triangles = indices;
-				_mesh.uv = uvs;
-			}
-			else
-			{
-				_mesh.triangles = indices;
-				_mesh.vertices = _vertices;
-				_mesh.uv = uvs;
-			}
+			_mesh.Clear();
+			_mesh.vertices = _vertices;
+			_mesh.triangles = indices;
+			_mesh.uv = uvs;
 		}
 
 		int currentVertIndex = 0;
