@@ -10,32 +10,20 @@ namespace WaveProject.Interaction
 
 		protected bool TurnOn;
 
-		public override bool OneClickInteracting
-		{
-			get
-			{
-				return default;
-			}
-		}
+		public override bool OneClickInteracting => true;
 
-		public UnityEvent<bool> Toggled
-		{
-			get
-			{
-				return null;
-			}
-		}
+		public UnityEvent<bool> Toggled => _toggled;
 
 		public virtual void SetDefaultToggledState(bool value)
 		{
+			TurnOn = value;
 		}
 
 		public override void CustomUpdate(Vector2 delta)
 		{
-		}
-
-		public Toggle()
-		{
+			TurnOn = !TurnOn;
+			_toggled?.Invoke(TurnOn);
+			FinishChanging();
 		}
 	}
 }

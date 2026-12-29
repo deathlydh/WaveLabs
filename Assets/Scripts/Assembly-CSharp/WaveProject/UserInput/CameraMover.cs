@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 using Cinemachine;
 using UnityEngine;
 
@@ -17,7 +16,7 @@ namespace WaveProject.UserInput
 		private float _moveSpeed;
 
 		[SerializeField]
-		private float _maxAngle;
+		private float _maxAngle = 160f;
 
 		private float _currentAngle;
 
@@ -27,23 +26,13 @@ namespace WaveProject.UserInput
 
 		private (float min, float max) _defaultValueRange;
 
-		[CompilerGenerated]
-		private Action m_ChangingFinished;
-
-		public event Action ChangingFinished
-		{
-			[CompilerGenerated]
-			add
-			{
-			}
-			[CompilerGenerated]
-			remove
-			{
-			}
-		}
+		public event Action ChangingFinished;
 
 		private void Start()
 		{
+			LoadData();
+			_povCamera = _camera.GetCinemachineComponent<CinemachinePOV>();
+			_cameraValueRange = _defaultValueRange = (_povCamera.m_HorizontalAxis.m_MinValue, _povCamera.m_HorizontalAxis.m_MaxValue);
 		}
 
 		private void LoadData()
@@ -60,10 +49,27 @@ namespace WaveProject.UserInput
 
 		public void CustomUpdate(Vector2 _)
 		{
-		}
+			float direction = 0f;
 
-		public CameraMover()
-		{
+			if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow))
+				direction = -1f;
+
+			if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow))
+				direction = 1f;
+
+			float angleDelta = direction * _moveSpeed * Time.deltaTime;
+			float nextAngle = _currentAngle + angleDelta;
+
+			if (Mathf.Abs(nextAngle) <= _maxAngle)
+			{
+				_camera.transform.RotateAround(_rotatePoint.position, Vector3.up, angleDelta);
+				_currentAngle = nextAngle;
+
+				float offset = Mathf.Lerp(-_maxAngle, _maxAngle, (_currentAngle / _maxAngle + 1f) / 2f);
+				_cameraValueRange = (_defaultValueRange.min + offset, _defaultValueRange.max + offset);
+				_povCamera.m_HorizontalAxis.m_MinValue = _cameraValueRange.min;
+				_povCamera.m_HorizontalAxis.m_MaxValue = _cameraValueRange.max;
+			}
 		}
 	}
 }

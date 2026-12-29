@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace WaveProject.Configs
@@ -20,250 +19,80 @@ namespace WaveProject.Configs
 
 		private static InteractionSettings _instance;
 
-		public float Sensitivity
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Header("Interactable")]
+		[field: SerializeField]
+		public float Sensitivity { get; private set; } = 0.005f;
 
-		public float FovMinValue
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Header("Camera Fov")]
+		[field: SerializeField]
+		public float FovMinValue { get; private set; } = 20f;
 
-		public float FovDefaultValue
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float FovDefaultValue { get; private set; } = 60f;
 
-		public float FovChangingSpeed
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float FovChangingSpeed { get; private set; } = 10f;
 
-		public float FovSensitivity
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float FovSensitivity { get; private set; } = 3f;
 
-		public float CameraMoveSpeed
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Header("Camera Movement")]
+		[field: SerializeField]
+		public float CameraMoveSpeed { get; private set; } = 2f;
 
-		public float MaxPower
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Header("Generator")]
+		[field: SerializeField]
+		public float MaxPower { get; private set; } = 100f;
 
-		public float PowerStep
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Min(0.01f)]
+		[field: SerializeField]
+		public float PowerStep { get; private set; } = 1.5f;
 
-		public float FrequencyStep
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Min(0.01f)]
+		[field: SerializeField]
+		public float FrequencyStep { get; private set; } = 1.5f;
 
-		public float WeakeningStep
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Min(0.01f)]
+		[field: SerializeField]
+		public float WeakeningStep { get; private set; } = 1f;
 
-		public float MaxReceiverScaleFactor
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Header("Receiver")]
+		[field: SerializeField]
+		public float MaxReceiverScaleFactor { get; private set; } = 5f;
 
-		public float MaxReceiverMultiplierFactor
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float MaxReceiverMultiplierFactor { get; private set; } = 100f;
 
-		public float MinZeroOffsetFactor
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float MinZeroOffsetFactor { get; private set; } = 0f;
 
-		public float StartZeroOffsetFactor
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float StartZeroOffsetFactor { get; private set; } = 4f;
 
-		public float MaxZeroOffsetFactor
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float MaxZeroOffsetFactor { get; private set; } = 15f;
 
-		public float ReceiverArrowSpeedToTarget
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float ReceiverArrowSpeedToTarget { get; private set; } = 2f;
 
-		public float MaxElectricPower
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: Header("Power Unit")]
+		[field: SerializeField]
+		public float MaxElectricPower { get; private set; } = 1f;
 
-		public float ElectricPowerStep
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float ElectricPowerStep { get; private set; } = 1f;
 
 		public static InteractionSettings Data
 		{
 			get
 			{
-				return null;
-			}
-		}
+				if (_instance == null)
+				{
+					_instance = Resources.Load<InteractionSettings>("Configs/InteractionSettings");
+				}
 
-		public InteractionSettings()
-		{
+				return _instance;
+			}
 		}
 	}
 }

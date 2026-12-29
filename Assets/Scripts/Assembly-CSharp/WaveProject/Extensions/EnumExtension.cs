@@ -6,7 +6,7 @@ namespace WaveProject.Extensions
 	{
 		public static bool HasFlagExcludingZero(this Enum currentEnum, Enum flag)
 		{
-			return default;
+			return currentEnum.Equals(Enum.Parse(flag.GetType(), "0")) && currentEnum.HasFlag(flag);
 		}
 	}
 }

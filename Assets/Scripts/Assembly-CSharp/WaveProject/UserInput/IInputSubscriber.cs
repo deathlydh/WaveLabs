@@ -7,13 +7,7 @@ namespace WaveProject.UserInput
 	{
 		const string LAYER = "Interactable";
 
-		static LayerMask LayerMask
-		{
-			get
-			{
-				return default;
-			}
-		}
+		static LayerMask LayerMask => UnityEngine.LayerMask.GetMask(LAYER);
 
 		event Action ChangingFinished;
 

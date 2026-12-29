@@ -10,14 +10,15 @@ namespace WaveProject.BuildVersion
 
 		private void OnValidate()
 		{
+			if (_text == null)
+			{
+				_text = GetComponent<TMP_Text>();
+			}
 		}
 
 		private void Awake()
 		{
-		}
-
-		public BuildVersion()
-		{
+			_text.text = Application.version;
 		}
 	}
 }

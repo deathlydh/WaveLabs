@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace WaveProject.Utility
@@ -6,52 +7,63 @@ namespace WaveProject.Utility
 	{
 		public static float Remap(float val, float in1, float in2, float out1, float out2)
 		{
-			return default;
+			return (val - in1) * (out2 - out1) / (in2 - in1) + out1;
 		}
 
 		public static float RoundToIncrement(float x, float m)
 		{
-			return default;
+			return Mathf.Round(x / m) * m;
 		}
 
 		public static Quaternion GetRotationInRange(float currentValue, float in1, float in2, float minAngleRange, float maxAngleRange, Vector3 rotationAxis)
 		{
-			return default;
+			float angle = Mathf.Clamp(Remap(currentValue, in1, in2, minAngleRange, maxAngleRange), minAngleRange, maxAngleRange);
+			return Quaternion.Euler(rotationAxis * angle);
 		}
 
 		public static Quaternion GetRotationForState(float currentState, float stateAngle, Vector3 rotationAxis)
 		{
-			return default;
+			float angle = stateAngle * 2f * currentState + stateAngle - 90f;
+			return Quaternion.Euler(rotationAxis * angle);
 		}
 
 		public static float GetValueByRotationInRange(Quaternion rotation, float minAngleRange, float maxAngleRange, float to1, float to2, Vector3 rotationAxis)
 		{
-			return default;
+			float angle = rotation.eulerAngles.magnitude;
+			if (angle > 180f)
+			{
+				angle -= 360f;
+			}
+
+			angle = Mathf.Clamp(angle, minAngleRange, maxAngleRange);
+			return Remap(angle, minAngleRange, maxAngleRange, to1, to2);
 		}
 
 		public static float DegreeToRadians(float angleInDegree)
 		{
-			return default;
+			return angleInDegree * Mathf.PI / 180f;
 		}
 
 		public static float MHzToHz(float hz)
 		{
-			return default;
+			return hz * 1000000f;
 		}
 
 		public static float MillimetersToMeters(float mm)
 		{
-			return default;
+			return mm * 0.001f;
 		}
 
 		public static bool IsAlmostEqual(float firstValue, float secondValue, double deviation)
 		{
-			return default;
+			return Math.Abs(firstValue - secondValue) < deviation;
 		}
 
 		public static float InverseLerp(Vector3 a, Vector3 b, Vector3 value)
 		{
-			return default;
+			Vector3 ab = b - a;
+			Vector3 av = value - a;
+			return Vector3.Dot(av, ab) / Vector3.Dot(ab, ab);
 		}
 	}
 }

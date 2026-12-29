@@ -1,6 +1,6 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using UnityEngine;
+using WaveProject.Utility;
 
 namespace WaveProject.Interaction
 {
@@ -16,34 +16,36 @@ namespace WaveProject.Interaction
 
 		private float stateAngle;
 
-		public float AngleRange
-		{
-			[CompilerGenerated]
-			get
-			{
-				return default;
-			}
-			[CompilerGenerated]
-			protected set
-			{
-			}
-		}
+		[field: SerializeField]
+		public float AngleRange { get; protected set; } = 90f;
 
 		public virtual void SetDefaultValue(float currentValue)
 		{
+			_minValue = 0f;
+			stateAngle = AngleRange / states.Count;
+			_maxValue = states.Count - 1;
+			Transform.localRotation = Utils.GetRotationForState(currentValue, stateAngle, ExitAxis);
+			currentState = (int)currentValue;
+			TotalDeltaDistance = Utils.Remap(currentValue, _minValue, _maxValue, 0f, 1f) / Sensitivity;
 		}
 
 		public float GetValue()
 		{
-			return default;
+			return states[currentState];
 		}
 
 		public override void CustomUpdate(Vector2 delta)
 		{
-		}
+			UpdateDeltaDistance(delta);
+			Transform.localRotation = Utils.GetRotationInRange(TotalDeltaDistance * Sensitivity, 0f, 1f, -AngleRange, AngleRange, ExitAxis);
+			float value = Utils.GetValueByRotationInRange(Transform.rotation, -AngleRange, AngleRange, _minValue, _maxValue, ExitAxis);
+			currentState = Mathf.RoundToInt(Mathf.Clamp(value, _minValue, _maxValue));
 
-		public StateRotateInteractable()
-		{
+			if (Input.GetMouseButtonUp(0))
+			{
+				Transform.localRotation = Utils.GetRotationForState(currentState, stateAngle, ExitAxis);
+				FinishChanging();
+			}
 		}
 	}
 }

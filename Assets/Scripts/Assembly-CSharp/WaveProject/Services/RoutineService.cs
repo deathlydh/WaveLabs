@@ -1,9 +1,5 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace WaveProject.Services
@@ -14,17 +10,16 @@ namespace WaveProject.Services
 		{
 		}
 
-		public void WaitTime(float time, [Optional] MonoBehaviour owner, [Optional] Action callback)
+		public void WaitTime(float time, MonoBehaviour owner = null, Action callback = null)
 		{
+			MonoBehaviour target = owner == null ? this : owner;
+			target.StartCoroutine(WaitForTime(time, callback));
 		}
 
-		private IEnumerator WaitForTime(float time, [Optional] Action callback)
+		private IEnumerator WaitForTime(float time, Action callback = null)
 		{
-			return null;
-		}
-
-		public RoutineService()
-		{
+			yield return new WaitForSeconds(time);
+			callback?.Invoke();
 		}
 	}
 }

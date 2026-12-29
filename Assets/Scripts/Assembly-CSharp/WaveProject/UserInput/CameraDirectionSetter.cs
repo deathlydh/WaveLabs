@@ -1,7 +1,7 @@
 using System;
-using System.Runtime.CompilerServices;
 using Cinemachine;
 using UnityEngine;
+using WaveProject.Configs;
 
 namespace WaveProject.UserInput
 {
@@ -16,27 +16,17 @@ namespace WaveProject.UserInput
 
 		private CinemachinePOV _povCamera;
 
-		[CompilerGenerated]
-		private Action m_ChangingFinished;
-
-		public event Action ChangingFinished
-		{
-			[CompilerGenerated]
-			add
-			{
-			}
-			[CompilerGenerated]
-			remove
-			{
-			}
-		}
+		public event Action ChangingFinished;
 
 		private void Start()
 		{
+			LoadData();
+			_povCamera = _camera.GetCinemachineComponent<CinemachinePOV>();
 		}
 
 		private void LoadData()
 		{
+			_moveSpeed = InteractionSettings.Data.CameraMoveSpeed;
 		}
 
 		public void Enable()
@@ -49,10 +39,11 @@ namespace WaveProject.UserInput
 
 		public void CustomUpdate(Vector2 delta)
 		{
-		}
+			if (!Input.GetMouseButton(1))
+				return;
 
-		public CameraDirectionSetter()
-		{
+			_povCamera.m_HorizontalAxis.Value += delta.x * _moveSpeed;
+			_povCamera.m_VerticalAxis.Value -= delta.y * _moveSpeed;
 		}
 	}
 }

@@ -1,6 +1,6 @@
 using System;
-using System.Runtime.CompilerServices;
 using UnityEngine;
+using WaveProject.Configs;
 using WaveProject.UserInput;
 
 namespace WaveProject.Interaction
@@ -12,68 +12,37 @@ namespace WaveProject.Interaction
 
 		protected float TotalDeltaDistance;
 
-		[CompilerGenerated]
-		private Action m_ChangingFinished;
+		[field: SerializeField]
+		public Outline Outline { get; private set; }
 
-		public Outline Outline
-		{
-			[CompilerGenerated]
-			get
-			{
-				return null;
-			}
-			[CompilerGenerated]
-			private set
-			{
-			}
-		}
+		protected float MaxTotalDeltaDistance => 1f / Sensitivity;
 
-		protected float MaxTotalDeltaDistance
-		{
-			get
-			{
-				return default;
-			}
-		}
+		public Transform Transform => transform;
 
-		public Transform Transform
-		{
-			get
-			{
-				return null;
-			}
-		}
+		public virtual bool OneClickInteracting => false;
 
-		public virtual bool OneClickInteracting
-		{
-			get
-			{
-				return default;
-			}
-		}
-
-		public event Action ChangingFinished
-		{
-			[CompilerGenerated]
-			add
-			{
-			}
-			[CompilerGenerated]
-			remove
-			{
-			}
-		}
+		public event Action ChangingFinished;
 
 		protected void OnValidate()
 		{
+			Outline ??= GetComponent<Outline>();
+
+			int layer = LayerMask.NameToLayer(IInputSubscriber.LAYER);
+			if (gameObject.layer != layer)
+			{
+				gameObject.layer = layer;
+			}
 		}
 
 		public virtual void Init()
 		{
+			LoadData();
+			Deselect();
 		}
 
 		private void LoadData()
 		{
+			Sensitivity = InteractionSettings.Data.Sensitivity;
 		}
 
 		public virtual void Enable()
@@ -88,22 +57,27 @@ namespace WaveProject.Interaction
 
 		public virtual void Select()
 		{
+			Color color = Outline.OutlineColor;
+			color.a = 1f;
+			Outline.OutlineColor = color;
 		}
 
 		public virtual void Deselect()
 		{
+			Color color = Outline.OutlineColor;
+			color.a = 0.35f;
+			Outline.OutlineColor = color;
 		}
 
 		protected virtual void UpdateDeltaDistance(Vector2 delta)
 		{
+			TotalDeltaDistance += delta.x + delta.y;
+			TotalDeltaDistance = Mathf.Clamp(TotalDeltaDistance, 0f, MaxTotalDeltaDistance);
 		}
 
 		protected void FinishChanging()
 		{
-		}
-
-		protected Interactable()
-		{
+			ChangingFinished?.Invoke();
 		}
 	}
 }

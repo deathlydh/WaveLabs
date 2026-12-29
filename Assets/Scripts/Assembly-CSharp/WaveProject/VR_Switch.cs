@@ -9,18 +9,27 @@ namespace WaveProject
 
 		private void Awake()
 		{
+			toggle = GetComponent<Toggle>();
+			if (VR_ModeManager.Instance != null && VR_ModeManager.Instance.EnableVR)
+			{
+				toggle.isOn = true;
+			}
 		}
 
 		public void SwitchToMainMenu()
 		{
+			if (VR_ModeManager.Instance != null && VR_ModeManager.Instance.EnableVR)
+			{
+				VR_ModeManager.Instance.SwitchMode();
+			}
 		}
 
 		public void SwitchMode()
 		{
-		}
-
-		public VR_Switch()
-		{
+			if (toggle != null && VR_ModeManager.Instance != null && toggle.isOn != VR_ModeManager.Instance.EnableVR)
+			{
+				VR_ModeManager.Instance.SwitchMode();
+			}
 		}
 	}
 }

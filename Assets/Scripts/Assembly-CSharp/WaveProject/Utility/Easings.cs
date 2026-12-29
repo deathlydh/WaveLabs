@@ -1,3 +1,4 @@
+using UnityEngine;
 
 namespace WaveProject.Utility
 {
@@ -5,7 +6,8 @@ namespace WaveProject.Utility
 	{
 		public static float OutCirc(float x)
 		{
-			return default;
+			x = Mathf.Clamp01(x);
+			return Mathf.Sqrt(1f - (x - 1f) * (x - 1f));
 		}
 	}
 }
