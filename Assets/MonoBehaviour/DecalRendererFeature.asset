@@ -21,5 +21,5 @@ MonoBehaviour:
       surfaceData: 2
     screenSpaceSettings:
       normalBlend: 0
-  m_CopyDepthPS: {fileID: 4800000, guid: d9831053fc14fdb4d96a6ddeaa37615f, type: 3}
-  m_DBufferClear: {fileID: 4800000, guid: d1ac11abbff859a4097d6828540b862e, type: 3}
+  m_CopyDepthPS: {fileID: 4800000, guid: d6dae50ee9e1bfa4db75f19f99355220, type: 3}
+  m_DBufferClear: {fileID: 4800000, guid: f056d8bd2a1c7e44e9729144b4c70395, type: 3}

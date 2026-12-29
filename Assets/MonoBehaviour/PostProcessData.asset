@@ -13,21 +13,21 @@ MonoBehaviour:
   m_Name: PostProcessData
   m_EditorClassIdentifier:
   shaders:
-    stopNanPS: {fileID: 4800000, guid: f9780390514c14542a2d6e62cfb88e3e, type: 3}
-    subpixelMorphologicalAntialiasingPS: {fileID: 4800000, guid: 5010c188739074e44b0f0d92650d7705, type: 3}
-    gaussianDepthOfFieldPS: {fileID: 4800000, guid: 279e8ad29e782c346ae09f4f566e8d67, type: 3}
-    bokehDepthOfFieldPS: {fileID: 4800000, guid: e07dab74e10a7464294200de0322f704, type: 3}
-    cameraMotionBlurPS: {fileID: 4800000, guid: d5b50fb0461225742a4e2aa4a3d29449, type: 3}
-    paniniProjectionPS: {fileID: 4800000, guid: 51d3c7e1b305a8c40b04870ec8233cd0, type: 3}
-    lutBuilderLdrPS: {fileID: 4800000, guid: a0c9d6ce8a41d604a83240d7b0b7dd8b, type: 3}
-    lutBuilderHdrPS: {fileID: 4800000, guid: 341af96be2762cb4ea0ebc917eb7d238, type: 3}
-    bloomPS: {fileID: 4800000, guid: 4524254fab482aa41a66e4c3e6c9d0ad, type: 3}
-    temporalAntialiasingPS: {fileID: 4800000, guid: 25a80beac7476f94b92aa3ad3d52019c, type: 3}
-    LensFlareDataDrivenPS: {fileID: 4800000, guid: 4a2f7c46dd64ef14982e1f1f982a084d, type: 3}
-    scalingSetupPS: {fileID: 4800000, guid: aa01e012f85e1df4abab0d77251644f9, type: 3}
-    easuPS: {fileID: 4800000, guid: a732442b2d42f0e4a8e9fdd49864cf8a, type: 3}
-    uberPostPS: {fileID: 4800000, guid: 2a1c1a9f5c76c9e429b21330f44cac55, type: 3}
-    finalPostPassPS: {fileID: 4800000, guid: 9d04a3cd29f27b14c8e7a69d0e9a59ee, type: 3}
+    stopNanPS: {fileID: 4800000, guid: 1121bb4e615ca3c48b214e79e841e823, type: 3}
+    subpixelMorphologicalAntialiasingPS: {fileID: 4800000, guid: 63eaba0ebfb82cc43bde059b4a8c65f6, type: 3}
+    gaussianDepthOfFieldPS: {fileID: 4800000, guid: 5e7134d6e63e0bc47a1dd2669cedb379, type: 3}
+    bokehDepthOfFieldPS: {fileID: 4800000, guid: 2aed67ad60045d54ba3a00c91e2d2631, type: 3}
+    cameraMotionBlurPS: {fileID: 4800000, guid: 1edcd131364091c46a17cbff0b1de97a, type: 3}
+    paniniProjectionPS: {fileID: 4800000, guid: a15b78cf8ca26ca4fb2090293153c62c, type: 3}
+    lutBuilderLdrPS: {fileID: 4800000, guid: 65df88701913c224d95fc554db28381a, type: 3}
+    lutBuilderHdrPS: {fileID: 4800000, guid: ec9fec698a3456d4fb18cf8bacb7a2bc, type: 3}
+    bloomPS: {fileID: 4800000, guid: 5f1864addb451f54bae8c86d230f736e, type: 3}
+    temporalAntialiasingPS: {fileID: 4800000, guid: 9c70c1a35ff15f340b38ea84842358bf, type: 3}
+    LensFlareDataDrivenPS: {fileID: 4800000, guid: 6cda457ac28612740adb23da5d39ea92, type: 3}
+    scalingSetupPS: {fileID: 4800000, guid: e8ee25143a34b8c4388709ea947055d1, type: 3}
+    easuPS: {fileID: 4800000, guid: 562b7ae4f629f144aa97780546fce7c6, type: 3}
+    uberPostPS: {fileID: 4800000, guid: e7857e9d0c934dc4f83f270f8447b006, type: 3}
+    finalPostPassPS: {fileID: 4800000, guid: c49e63ed1bbcb334780a3bd19dfed403, type: 3}
   textures:
     blueNoise16LTex:
     - {fileID: 2800000, guid: 0bf8ef76ea928e94385f7fc7992904a0, type: 3}
