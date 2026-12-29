@@ -1,3 +1,4 @@
+using System;
 using Cinemachine;
 using TMPro;
 using UnityEngine;
@@ -41,60 +42,278 @@ namespace WaveProject
 
 		public InsertInteractable _currentInsert;
 
-		private float _moveDuration;
+		private float _moveDuration = 1f;
 
+#pragma warning disable CS0414
 		private RoutineService _routines;
 
 		private const float _UI_SHOW_WAIT_TIME = 1f;
+#pragma warning restore CS0414
 
 		public void Init()
 		{
+			if (_piston != null)
+			{
+				_piston.Init();
+				_piston.SetDefaultPosition(0.5f);
+				_piston.SetDefaultValue();
+			}
+
+			if (_rotatablePart != null)
+			{
+				_rotatablePart.Init();
+			}
+
+			if (_connectorUiView != null)
+			{
+				_connectorUiView.Init(ChooseSmoothConnector, ChooseSteppedConnector, Back);
+			}
+
+			if (_smoothConnectorButton != null)
+			{
+				_smoothConnectorButton.Init();
+				_smoothConnectorButton.SetDefaultValue();
+				if (_smoothConnectorButton.Clicked != null)
+				{
+					_smoothConnectorButton.Clicked.AddListener(SelectConnector);
+				}
+			}
+
+			if (_steppedConnectorButton != null)
+			{
+				_steppedConnectorButton.Init();
+				if (_steppedConnectorButton.Clicked != null)
+				{
+					_steppedConnectorButton.Clicked.AddListener(SelectConnector);
+				}
+			}
+
+			_currentInsert = _smoothConnectorButton;
+
+			if (ServiceManager.TryGetService(out RoutineService routines))
+			{
+				_routines = routines;
+			}
+
+			if (ServiceManager.TryGetService(out InputController inputController))
+			{
+				_inputController = inputController;
+			}
 		}
 
 		private void Update()
 		{
+			if (_rotationText != null)
+			{
+				_rotationText.text = $"{MathF.Round(GetRotation())}";
+			}
+
+			if (_pistonText != null)
+			{
+				_pistonText.text = (GetPistonOffset() * 1000f).ToString("0.00");
+			}
 		}
 
 		public float GetRotation()
 		{
-			return default;
+			if (_rotatablePart == null)
+			{
+				return 0f;
+			}
+
+			return _rotatablePart.GetRotation();
 		}
 
 		public float GetPistonOffset()
 		{
-			return default;
+			if (_piston == null || _piston._leftPoint == null)
+			{
+				return 0f;
+			}
+
+			return Mathf.Abs(_piston.transform.position.z - _piston._leftPoint.position.z);
 		}
 
 		private void SelectConnector()
 		{
+			if (_currentInsert != null && _currentInsert._buttonMode)
+			{
+				if (_inputController != null)
+				{
+					_inputController.BlockUserInput(true);
+				}
+
+				if (_virtualCamera != null)
+				{
+					_virtualCamera.gameObject.SetActive(true);
+				}
+
+				_currentInsert._removing = true;
+				_currentInsert._correctPoint = _currentInsert._leftPoint;
+				_currentInsert.MoveUp(_moveDuration, OnInsertMoved);
+			}
 		}
 
 		private void Back()
 		{
+			if (_connectorUiView != null)
+			{
+				_connectorUiView.gameObject.SetActive(false);
+			}
+
+			if (_virtualCamera != null)
+			{
+				_virtualCamera.gameObject.SetActive(false);
+			}
+
+			if (_inputController != null)
+			{
+				_inputController.BlockUserInput(false);
+			}
 		}
 
 		private void ChooseSmoothConnector()
 		{
+			if (_smoothConnectorButton != null && _smoothConnectorButton.transform.parent != null)
+			{
+				_smoothConnectorButton.transform.parent.gameObject.SetActive(true);
+			}
+
+			if (_steppedConnectorButton != null && _steppedConnectorButton.transform.parent != null)
+			{
+				_steppedConnectorButton.transform.parent.gameObject.SetActive(false);
+			}
+
+			if (_connectorUiView != null)
+			{
+				_connectorUiView.gameObject.SetActive(false);
+			}
+
+			if (_calculator != null)
+			{
+				_calculator._isConnectionSmooth = true;
+			}
+
+			_currentInsert = _smoothConnectorButton;
+			InsertingConnectorSetup(_smoothConnectorButton);
 		}
 
 		private void ChooseSteppedConnector()
 		{
+			if (_steppedConnectorButton != null && _steppedConnectorButton.transform.parent != null)
+			{
+				_steppedConnectorButton.transform.parent.gameObject.SetActive(true);
+			}
+
+			if (_smoothConnectorButton != null && _smoothConnectorButton.transform.parent != null)
+			{
+				_smoothConnectorButton.transform.parent.gameObject.SetActive(false);
+			}
+
+			if (_connectorUiView != null)
+			{
+				_connectorUiView.gameObject.SetActive(false);
+			}
+
+			if (_calculator != null)
+			{
+				_calculator._isConnectionSmooth = false;
+			}
+
+			_currentInsert = _steppedConnectorButton;
+			InsertingConnectorSetup(_steppedConnectorButton);
 		}
 
 		private void InsertingConnectorSetup(InsertInteractable connector)
 		{
+			if (connector == null)
+			{
+				return;
+			}
+
+			connector._buttonMode = false;
+			connector._removing = false;
+
+			if (connector._leftPoint != null)
+			{
+				connector.transform.position = connector._leftPoint.position;
+			}
+
+			if (_currentInsert != null)
+			{
+				connector._correctPoint = _currentInsert._rightPoint;
+				if (_inputController != null)
+				{
+					_inputController.ExternSubscribe(_currentInsert);
+				}
+			}
+
+			connector.ChangingFinished += FinishConnectorInserting;
 		}
 
 		private void OnInsertMoved()
 		{
+			if (_currentInsert == null)
+			{
+				return;
+			}
+
+			if (_inputController != null)
+			{
+				_inputController.ExternSubscribe(_currentInsert);
+			}
+
+			_currentInsert.ChangingFinished += FinishConnectorRemoving;
 		}
 
 		private void FinishConnectorInserting()
 		{
+			if (_currentInsert != null)
+			{
+				_currentInsert.ChangingFinished -= FinishConnectorInserting;
+			}
+
+			Debug.Log("Connector inserted");
+
+			if (_currentInsert != null)
+			{
+				_currentInsert.MoveDown(_moveDuration);
+			}
+
+			if (_virtualCamera != null)
+			{
+				_virtualCamera.gameObject.SetActive(false);
+			}
+
+			if (_currentInsert != null)
+			{
+				_currentInsert._buttonMode = true;
+			}
+
+			if (_inputController != null)
+			{
+				_inputController.BlockUserInput(false);
+			}
 		}
 
 		private void FinishConnectorRemoving()
 		{
+			if (_currentInsert != null)
+			{
+				_currentInsert.ChangingFinished -= FinishConnectorRemoving;
+			}
+
+			Debug.Log("Connector removed");
+
+			if (_currentInsert != null)
+			{
+				_currentInsert._removing = false;
+			}
+
+			if (_connectorUiView != null)
+			{
+				_connectorUiView.gameObject.SetActive(true);
+			}
 		}
 
 		public RotatableStation()

@@ -17,10 +17,20 @@ namespace WaveProject
 
 		public void Init(Action chooseSmoothConnector, Action chooseSteppedConnector, Action back)
 		{
-		}
+			if (_backButton != null)
+			{
+				_backButton.onClick.AddListener(() => back?.Invoke());
+			}
 
-		public ConnectorChoiceUIVIew()
-		{
+			if (_smoothButton != null)
+			{
+				_smoothButton.onClick.AddListener(() => chooseSmoothConnector?.Invoke());
+			}
+
+			if (_steppedButton != null)
+			{
+				_steppedButton.onClick.AddListener(() => chooseSteppedConnector?.Invoke());
+			}
 		}
 	}
 }

@@ -1,13 +1,16 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Runtime.CompilerServices;
+using System.Linq;
 using DG.Tweening;
 using TMPro;
 using UnityEngine;
+using WaveProject.Configs;
 using WaveProject.Interaction;
+using WaveProject.PhysicsModels;
+using WaveProject.Services;
 using WaveProject.UserInput;
+using WaveProject.Utility;
 
 namespace WaveProject
 {
@@ -31,7 +34,7 @@ namespace WaveProject
 
 		[Min(0f)]
 		[SerializeField]
-		private float _maxPower;
+		private float _maxPower = 1f;
 
 		[Min(0f)]
 		[SerializeField]
@@ -43,16 +46,16 @@ namespace WaveProject
 
 		[Space]
 		[SerializeField]
-		private float _arrowAngleRange;
+		private float _arrowAngleRange = 70f;
 
 		[SerializeField]
 		private Transform _arrow;
 
 		[SerializeField]
-		private int _arrowSpeedFactor;
+		private int _arrowSpeedFactor = 1;
 
 		[SerializeField]
-		private float _arrowSpeedToTarget;
+		private float _arrowSpeedToTarget = 1f;
 
 		[Space]
 		[SerializeField]
@@ -66,7 +69,7 @@ namespace WaveProject
 
 		[SerializeField]
 		[Space]
-		public float animationTime;
+		public float animationTime = 2f;
 
 		[SerializeField]
 		public List<GameObject> GeneratorWirePath;
@@ -94,59 +97,192 @@ namespace WaveProject
 
 		private InputController _inputController;
 
-		public bool IsEnable
-		{
-			get
-			{
-				return default;
-			}
-		}
+		public bool IsEnable => _isEnable;
 
 		public void Init()
 		{
+			LoadData();
+
+			startPolarizationAngle = UnityEngine.Random.Range(
+				(float)Lab4Math.MinInitialPolarizationAngleDeg,
+				(float)Lab4Math.MaxInitialPolarizationAngleDeg);
+			polarizationAngle = (float)Lab4Math.CalculatePolarizationAngleDeg(startPolarizationAngle, _currentPower);
+
+			if (_rotatableAntenna != null)
+			{
+				_rotatableAntenna.Init();
+				_rotatableAntenna.SetDefaultRotation(UnityEngine.Random.Range(-90, 90));
+			}
+
+			if (_wireChanger != null)
+			{
+				_wireChanger.Init();
+				_wireChanger.Clicked.AddListener(OpenChangeWiresMenu);
+			}
+
+			if (_changeWireUiView != null)
+			{
+				_changeWireUiView.Init(ChangeWires, Cancel);
+			}
+
+			if (_powerHandle != null)
+			{
+				_powerHandle.Init();
+				_powerHandle.SetDefaultValue(_defaultPower, 0f, _maxPower);
+			}
+
+			if (_powerToggle != null)
+			{
+				_powerToggle.Init();
+				_powerToggle.SetDefaultToggledState(false);
+				_powerToggle.Toggled.AddListener(ToggleEnabling);
+			}
+
+			ToggleEnabling(false);
+
+			if (ServiceManager.TryGetService(out InputController inputController))
+			{
+				_inputController = inputController;
+			}
+
+			GeneratorWirePath?.Reverse();
+			ReceiverWirePath?.Reverse();
+
+			StartCoroutine(AimForResultValue());
 		}
 
 		private void LoadData()
 		{
+			if (InteractionSettings.Data != null)
+			{
+				_maxPower = InteractionSettings.Data.MaxElectricPower;
+			}
 		}
 
 		public void Update()
 		{
+			_arrowSpeedFactor = _isEnable ? 1 : 2;
+			_currentPower = (_isEnable && _powerHandle != null) ? _powerHandle.GetValue() : 0f;
+			polarizationAngle = (float)Lab4Math.CalculatePolarizationAngleDeg(startPolarizationAngle, _currentPower);
+
+			if (_powerText != null)
+			{
+				_powerText.text = $"{_currentPower:0.00}";
+			}
 		}
 
 		public void ToggleEnabling(bool value)
 		{
+			_isEnable = value;
+			if (_powerMeshRenderer == null)
+			{
+				return;
+			}
+
+			if (value)
+			{
+				_powerMeshRenderer.material.EnableKeyword("_EMISSION");
+			}
+			else
+			{
+				_powerMeshRenderer.material.DisableKeyword("_EMISSION");
+			}
 		}
 
 		public float GetRotation()
 		{
-			return default;
+			return _rotatableAntenna != null ? _rotatableAntenna.GetRotation() : 0f;
 		}
 
 		public float GetPolarizationAngle()
 		{
-			return default;
+			polarizationAngle = (float)Lab4Math.CalculatePolarizationAngleDeg(startPolarizationAngle, _currentPower);
+			return polarizationAngle;
 		}
 
 		private IEnumerator AimForResultValue()
 		{
-			return null;
+			float currentValue = 0f;
+
+			while (true)
+			{
+				currentValue = Mathf.Lerp(currentValue, _currentPower, _arrowSpeedToTarget * _arrowSpeedFactor * Time.deltaTime);
+				if (_arrow != null)
+				{
+					_arrow.rotation = Utils.GetRotationInRange(
+						currentValue,
+						_minPower,
+						_maxPower,
+						_minPower - _arrowAngleRange,
+						_arrowAngleRange,
+						Vector3.right);
+				}
+
+				yield return null;
+			}
 		}
 
 		public void OpenChangeWiresMenu()
 		{
+			if (_changeWireUiView != null)
+			{
+				_changeWireUiView.gameObject.SetActive(true);
+			}
 		}
 
 		private void ChangeWires()
 		{
+			if (_inProcess)
+			{
+				return;
+			}
+
+			if (_changeWireUiView != null)
+			{
+				_changeWireUiView.gameObject.SetActive(false);
+			}
+
+			_inProcess = true;
+
+			if (calculator != null)
+			{
+				calculator.reversed = !calculator.reversed;
+			}
+
+			GeneratorWirePath?.Reverse();
+			ReceiverWirePath?.Reverse();
+
+			_animationSequence?.Kill();
+			_animationSequence = DOTween.Sequence();
+
+			if (GeneratorWire != null && GeneratorWirePath != null && GeneratorWirePath.Count > 0)
+			{
+				Vector3[] generatorWaypoints = GeneratorWirePath.Select(a => a.transform.position).ToArray();
+				_animationSequence.Insert(0f, GeneratorWire.transform.DOPath(generatorWaypoints, animationTime, PathType.CatmullRom));
+			}
+
+			if (ReceiverWire != null && ReceiverWirePath != null && ReceiverWirePath.Count > 0)
+			{
+				Vector3[] receiverWaypoints = ReceiverWirePath.Select(a => a.transform.position).ToArray();
+				_animationSequence.Insert(0f, ReceiverWire.transform.DOPath(receiverWaypoints, animationTime, PathType.CatmullRom));
+			}
+
+			_animationSequence.OnKill(() => _inProcess = false);
 		}
 
 		private void Cancel()
 		{
+			if (_changeWireUiView != null)
+			{
+				_changeWireUiView.gameObject.SetActive(false);
+			}
+
+			_inputController?.BlockUserInput(false);
 		}
 
-		public PowerUnit()
+		private void OnDestroy()
 		{
+			_animationSequence?.Kill();
 		}
 	}
 }

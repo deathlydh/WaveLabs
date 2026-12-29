@@ -11,10 +11,10 @@ namespace WaveProject
 
 		public void AddListener(Action action)
 		{
-		}
-
-		public RemoveInsertUIView()
-		{
+			if (_button != null)
+			{
+				_button.onClick.AddListener(() => action?.Invoke());
+			}
 		}
 	}
 }

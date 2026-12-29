@@ -7,9 +7,11 @@ namespace WaveProject
 {
 	public class InsertUIView : MonoBehaviour
 	{
+#pragma warning disable CS0169
 		[SerializeField]
 		[Space]
 		private TextMeshProUGUI _titleText;
+#pragma warning restore CS0169
 
 		[Space]
 		[SerializeField]
@@ -30,14 +32,33 @@ namespace WaveProject
 
 		public void Init(Action insertLong, Action insertCross, Action back)
 		{
+			if (_backButton != null)
+			{
+				_backButton.onClick.AddListener(() => back?.Invoke());
+			}
+
+			if (_longButton != null)
+			{
+				_longButton.onClick.AddListener(() => insertLong?.Invoke());
+			}
+
+			if (_crossButton != null)
+			{
+				_crossButton.onClick.AddListener(() => insertCross?.Invoke());
+			}
+
+			if (_insertTypeDropdown != null)
+			{
+				_insertTypeDropdown.onValueChanged.AddListener(SetInsertType);
+			}
 		}
 
 		private void SetInsertType(int value)
 		{
-		}
-
-		public InsertUIView()
-		{
+			if (_carriageStation != null)
+			{
+				_carriageStation.loopInsert = value != 0;
+			}
 		}
 	}
 }

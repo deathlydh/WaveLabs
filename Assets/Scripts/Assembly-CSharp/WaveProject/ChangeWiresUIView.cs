@@ -7,9 +7,11 @@ namespace WaveProject
 {
 	public class ChangeWiresUIView : MonoBehaviour
 	{
+#pragma warning disable CS0169
 		[SerializeField]
 		[Space]
 		private TextMeshProUGUI _titleText;
+#pragma warning restore CS0169
 
 		[Space]
 		[SerializeField]
@@ -20,10 +22,15 @@ namespace WaveProject
 
 		public void Init(Action changeWires, Action cancel)
 		{
-		}
+			if (_confirmChangeButton != null)
+			{
+				_confirmChangeButton.onClick.AddListener(() => changeWires?.Invoke());
+			}
 
-		public ChangeWiresUIView()
-		{
+			if (_cancelChangeButton != null)
+			{
+				_cancelChangeButton.onClick.AddListener(() => cancel?.Invoke());
+			}
 		}
 	}
 }

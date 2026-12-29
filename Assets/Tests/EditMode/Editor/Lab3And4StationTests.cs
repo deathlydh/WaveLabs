@@ -1,0 +1,1199 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using Cinemachine;
+using DG.Tweening;
+using NUnit.Framework;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+using WaveProject.Interaction;
+using WaveProject.PhysicsModels;
+using WaveProject.Services;
+using WaveProject.Station;
+using WaveProject.Station.PlateLogic;
+using WaveProject.Station.PlateLogic.Plates;
+using WaveProject.UI;
+using WaveProject.UserInput;
+
+namespace WaveProject.Tests.EditMode
+{
+	[TestFixture]
+	public class Lab3And4StationTests
+	{
+		private static readonly Assembly RuntimeAssembly = typeof(Lab3Calculation).Assembly;
+
+		private static readonly Type InfiniteRotateInteractableType =
+			RuntimeAssembly.GetType("WaveProject.Interaction.InfiniteRotateInteractable", throwOnError: true);
+
+		private static readonly Type RotateInteractableType =
+			RuntimeAssembly.GetType("WaveProject.Interaction.RotateInteractable", throwOnError: true);
+
+		private static readonly Type ToggleType =
+			RuntimeAssembly.GetType("WaveProject.Interaction.Toggle", throwOnError: true);
+
+		private static readonly Type InteractableButtonType =
+			RuntimeAssembly.GetType("WaveProject.Interaction.InteractableButton", throwOnError: true);
+
+		private static readonly Type EmptyPlateType =
+			RuntimeAssembly.GetType("WaveProject.Station.PlateLogic.Plates.EmptyPhaseShiftPlate", throwOnError: true);
+
+		private static readonly Type MetalPlateType =
+			RuntimeAssembly.GetType("WaveProject.Station.PlateLogic.Plates.MetalPhaseShiftPlate", throwOnError: true);
+
+		private static readonly Type DielectricPlateType =
+			RuntimeAssembly.GetType("WaveProject.Station.PlateLogic.Plates.DielectricPhaseShiftPlate", throwOnError: true);
+
+		private readonly List<UnityEngine.Object> _createdObjects = new List<UnityEngine.Object>();
+		private readonly List<MeshRenderer> _instantiatedMaterialRenderers = new List<MeshRenderer>();
+
+		[SetUp]
+		public void SetUp()
+		{
+			DOTween.CompleteAll(withCallbacks: false);
+			DOTween.KillAll();
+			ServiceManager.ClearServices();
+			_createdObjects.Clear();
+			_instantiatedMaterialRenderers.Clear();
+		}
+
+		[TearDown]
+		public void TearDown()
+		{
+			DOTween.CompleteAll(withCallbacks: false);
+			DOTween.KillAll();
+
+			for (int i = _instantiatedMaterialRenderers.Count - 1; i >= 0; i--)
+			{
+				MeshRenderer r = _instantiatedMaterialRenderers[i];
+				if (r != null && r.sharedMaterial != null)
+				{
+					UnityEngine.Object.DestroyImmediate(r.sharedMaterial);
+				}
+			}
+
+			_instantiatedMaterialRenderers.Clear();
+
+			for (int i = _createdObjects.Count - 1; i >= 0; i--)
+			{
+				if (_createdObjects[i] != null)
+				{
+					UnityEngine.Object.DestroyImmediate(_createdObjects[i]);
+				}
+			}
+
+			_createdObjects.Clear();
+			ServiceManager.ClearServices();
+		}
+
+		#region Reflection & Fixture Helpers
+
+		private GameObject CreateTrackedGameObject(string name)
+		{
+			GameObject go = new GameObject(name);
+			_createdObjects.Add(go);
+			return go;
+		}
+
+		private T Track<T>(T obj) where T : UnityEngine.Object
+		{
+			if (obj != null)
+			{
+				_createdObjects.Add(obj);
+			}
+
+			return obj;
+		}
+
+		private static FieldInfo FindField(Type type, string fieldName)
+		{
+			Type current = type;
+			while (current != null)
+			{
+				FieldInfo fi = current.GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+				if (fi != null)
+				{
+					return fi;
+				}
+
+				current = current.BaseType;
+			}
+
+			Assert.Fail($"Field '{fieldName}' not found on type '{type.FullName}'.");
+			return null;
+		}
+
+		private static void SetField(object target, string fieldName, object value)
+		{
+			FindField(target.GetType(), fieldName).SetValue(target, value);
+		}
+
+		private static T GetField<T>(object target, string fieldName)
+		{
+			return (T)FindField(target.GetType(), fieldName).GetValue(target);
+		}
+
+		private static object InvokeMethod(object target, string methodName, params object[] args)
+		{
+			Type current = target.GetType();
+			while (current != null)
+			{
+				MethodInfo[] methods = current.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+				foreach (MethodInfo mi in methods)
+				{
+					if (mi.Name == methodName && mi.GetParameters().Length == args.Length)
+					{
+						return mi.Invoke(target, args);
+					}
+				}
+
+				current = current.BaseType;
+			}
+
+			Assert.Fail($"Method '{methodName}' with {args.Length} arg(s) not found on type '{target.GetType().FullName}'.");
+			return null;
+		}
+
+		private static void RunAllowingEditModeMaterialLog(Action action)
+		{
+			bool previous = LogAssert.ignoreFailingMessages;
+			LogAssert.ignoreFailingMessages = true;
+			try
+			{
+				action();
+			}
+			finally
+			{
+				LogAssert.ignoreFailingMessages = previous;
+			}
+		}
+
+		private InputController CreateAndRegisterServices(out RoutineService routineService)
+		{
+			GameObject servicesGo = CreateTrackedGameObject("TestServices");
+			routineService = servicesGo.AddComponent<RoutineService>();
+			ServiceManager.TryAddService(routineService);
+
+			InputController inputController = servicesGo.AddComponent<InputController>();
+			CameraDirectionSetter cameraSetter = CreateTrackedGameObject("TestCameraDirectionSetter").AddComponent<CameraDirectionSetter>();
+			inputController.SetCameraDirectionMover(cameraSetter);
+			ServiceManager.TryAddService(inputController);
+
+			return inputController;
+		}
+
+		private Component CreateInteractableButton(string name)
+		{
+			GameObject go = CreateTrackedGameObject(name);
+			go.AddComponent<BoxCollider>();
+			Outline outline = go.AddComponent<Outline>();
+			Component button = go.AddComponent(InteractableButtonType);
+			SetField(button, "<Outline>k__BackingField", outline);
+			SetField(button, "<Clicked>k__BackingField", new UnityEvent());
+			return button;
+		}
+
+		private Component CreateInfiniteRotatePart(string name, Vector3 exitAxis, float initialAngleDeg = 0f)
+		{
+			GameObject go = CreateTrackedGameObject(name);
+			go.AddComponent<BoxCollider>();
+			Outline outline = go.AddComponent<Outline>();
+			Component part = go.AddComponent(InfiniteRotateInteractableType);
+			SetField(part, "<Outline>k__BackingField", outline);
+			SetField(part, "<ExitAxis>k__BackingField", exitAxis);
+			go.transform.rotation = Quaternion.Euler(exitAxis * initialAngleDeg);
+			return part;
+		}
+
+		private Component CreateRotateHandle(string name, Vector3 exitAxis, float angleRange = 90f)
+		{
+			GameObject go = CreateTrackedGameObject(name);
+			go.AddComponent<BoxCollider>();
+			Outline outline = go.AddComponent<Outline>();
+			Component handle = go.AddComponent(RotateInteractableType);
+			SetField(handle, "<Outline>k__BackingField", outline);
+			SetField(handle, "<ExitAxis>k__BackingField", exitAxis);
+			SetField(handle, "<AngleRange>k__BackingField", angleRange);
+			return handle;
+		}
+
+		private Component CreateToggle(string name)
+		{
+			GameObject go = CreateTrackedGameObject(name);
+			go.AddComponent<BoxCollider>();
+			Outline outline = go.AddComponent<Outline>();
+			Component toggle = go.AddComponent(ToggleType);
+			SetField(toggle, "<Outline>k__BackingField", outline);
+			SetField(toggle, "_toggled", new UnityEvent<bool>());
+			return toggle;
+		}
+
+		private MeshRenderer CreateIndicatorRenderer(string name)
+		{
+			GameObject go = CreateTrackedGameObject(name);
+			MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+			Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default");
+			Material mat = Track(new Material(shader));
+			renderer.sharedMaterial = mat;
+			_instantiatedMaterialRenderers.Add(renderer);
+			return renderer;
+		}
+
+		private TMP_InputField CreateInputField(string name)
+		{
+			GameObject go = CreateTrackedGameObject(name);
+			TMP_InputField inputField = go.AddComponent<TMP_InputField>();
+			GameObject textGo = CreateTrackedGameObject(name + "_Text");
+			textGo.transform.SetParent(go.transform, false);
+			TextMeshProUGUI text = textGo.AddComponent<TextMeshProUGUI>();
+			inputField.textComponent = text;
+			return inputField;
+		}
+
+		private Slider CreateSlider(string name)
+		{
+			return CreateTrackedGameObject(name).AddComponent<Slider>();
+		}
+
+		private Button CreateButton(string name)
+		{
+			return CreateTrackedGameObject(name).AddComponent<Button>();
+		}
+
+		private struct PlateUiRig
+		{
+			public PlateUiView View;
+			public Slider LengthSlider;
+			public Slider ThicknessSlider;
+			public Slider ResistanceSlider;
+			public TextMeshProUGUI TitleText;
+			public TMP_InputField LengthText;
+			public TMP_InputField ThicknessText;
+			public TMP_InputField ResistanceText;
+			public GameObject ResistanceContainer;
+			public Button BackButton;
+			public Button CreateButton;
+		}
+
+		private PlateUiRig CreatePlateUiRig(string prefix = "PlateUi")
+		{
+			GameObject root = CreateTrackedGameObject(prefix + "Root");
+			PlateUiView view = root.AddComponent<PlateUiView>();
+
+			Slider lengthSlider = CreateSlider(prefix + "_LengthSlider");
+			Slider thicknessSlider = CreateSlider(prefix + "_ThicknessSlider");
+			Slider resistanceSlider = CreateSlider(prefix + "_ResistanceSlider");
+			TextMeshProUGUI titleText = CreateTrackedGameObject(prefix + "_TitleText").AddComponent<TextMeshProUGUI>();
+			TMP_InputField lengthText = CreateInputField(prefix + "_LengthInput");
+			TMP_InputField thicknessText = CreateInputField(prefix + "_ThicknessInput");
+			TMP_InputField resistanceText = CreateInputField(prefix + "_ResistanceInput");
+			GameObject resistanceContainer = CreateTrackedGameObject(prefix + "_ResistanceGroup");
+			Button backButton = CreateButton(prefix + "_BackButton");
+			Button createButton = CreateButton(prefix + "_CreateButton");
+
+			SetField(view, "_lengthSlider", lengthSlider);
+			SetField(view, "_thicknessSlider", thicknessSlider);
+			SetField(view, "_resistanceSlider", resistanceSlider);
+			SetField(view, "_titleText", titleText);
+			SetField(view, "_lengthText", lengthText);
+			SetField(view, "_thicknessText", thicknessText);
+			SetField(view, "_resistanceText", resistanceText);
+			SetField(view, "_resistance", resistanceContainer);
+			SetField(view, "_backButton", backButton);
+			SetField(view, "_createButton", createButton);
+
+			return new PlateUiRig
+			{
+				View = view,
+				LengthSlider = lengthSlider,
+				ThicknessSlider = thicknessSlider,
+				ResistanceSlider = resistanceSlider,
+				TitleText = titleText,
+				LengthText = lengthText,
+				ThicknessText = thicknessText,
+				ResistanceText = resistanceText,
+				ResistanceContainer = resistanceContainer,
+				BackButton = backButton,
+				CreateButton = createButton
+			};
+		}
+
+		private Plate CreatePlate(string name, float startZ, float endZ)
+		{
+			GameObject plateGo = CreateTrackedGameObject(name);
+			plateGo.transform.position = new Vector3(0f, 0f, startZ + 1f);
+			plateGo.AddComponent<BoxCollider>();
+			Outline outline = plateGo.AddComponent<Outline>();
+
+			PlateMovementInteractable movement = plateGo.AddComponent<PlateMovementInteractable>();
+			SetField(movement, "<Outline>k__BackingField", outline);
+			SetField(movement, "<ExitAxis>k__BackingField", Vector3.forward);
+
+			Transform leftPoint = CreateTrackedGameObject(name + "_Left").transform;
+			leftPoint.position = new Vector3(0f, 0f, startZ);
+			Transform rightPoint = CreateTrackedGameObject(name + "_Right").transform;
+			rightPoint.position = new Vector3(0f, 0f, endZ);
+			Transform correctPoint = CreateTrackedGameObject(name + "_Correct").transform;
+			correctPoint.position = new Vector3(0f, 0f, endZ);
+
+			movement._leftPoint = leftPoint;
+			movement._rightPoint = rightPoint;
+			SetField(movement, "_correctPoint", correctPoint);
+			SetField(movement, "_correctBuffer", 0.02f);
+
+			Plate plate = plateGo.AddComponent<Plate>();
+			SetField(plate, "<MovementInteractable>k__BackingField", movement);
+			return plate;
+		}
+
+		private struct Lab3StationRig
+		{
+			public Lab3Calculation Calculation;
+			public ReceivingAntenna Antenna;
+			public Transform AntennaRotateTransform;
+			public PlateGenerator PlateGenerator;
+			public PlateUiRig PlateUi;
+			public RemovePlateUIView RemovePlateUi;
+			public Button RemovePlateButton;
+			public Transform MoveAntennaTransform;
+			public Component SelectMetalButton;
+			public Component SelectDielectricButton;
+			public Plate MetalPlate;
+			public Plate DielectricPlate;
+			public CinemachineVirtualCamera VirtualCamera;
+			public InputController InputController;
+			public RoutineService RoutineService;
+		}
+
+		private Lab3StationRig CreateLab3StationRig(float antennaAngleDeg = 35f)
+		{
+			InputController inputController = CreateAndRegisterServices(out RoutineService routineService);
+
+			GameObject root = CreateTrackedGameObject("Lab3StationRoot");
+			Lab3Calculation calc = root.AddComponent<Lab3Calculation>();
+			ReceivingAntenna antenna = root.AddComponent<ReceivingAntenna>();
+			Component rotatePart = CreateInfiniteRotatePart("Lab3AntennaRotatePart", Vector3.forward, antennaAngleDeg);
+
+			SetField(antenna, "_rotatePart", rotatePart);
+			SetField(calc, "_receivingAntenna", antenna);
+			calc.Init();
+
+			PlateUiRig uiRig = CreatePlateUiRig("Lab3PlateUi");
+			uiRig.View.gameObject.SetActive(false);
+
+			GameObject removeGo = CreateTrackedGameObject("Lab3RemovePlateUi");
+			RemovePlateUIView removeUi = removeGo.AddComponent<RemovePlateUIView>();
+			Button removeBtn = CreateButton("Lab3RemovePlateButton");
+			SetField(removeUi, "_button", removeBtn);
+
+			Transform moveAntenna = CreateTrackedGameObject("Lab3MoveAntenna").transform;
+			Component selectMetalBtn = CreateInteractableButton("SelectMetalButton");
+			Component selectDielectricBtn = CreateInteractableButton("SelectDielectricButton");
+
+			Plate metalPlate = CreatePlate("MetalPlate", startZ: 0.25f, endZ: 1.25f);
+			Plate dielectricPlate = CreatePlate("DielectricPlate", startZ: 0.35f, endZ: 1.35f);
+			metalPlate.gameObject.SetActive(false);
+			dielectricPlate.gameObject.SetActive(false);
+
+			CinemachineVirtualCamera vcam = CreateTrackedGameObject("Lab3VirtualCamera").AddComponent<CinemachineVirtualCamera>();
+			vcam.gameObject.SetActive(false);
+
+			PlateGenerator generator = root.AddComponent<PlateGenerator>();
+			SetField(generator, "_calculator", calc);
+			SetField(generator, "_plateUiView", uiRig.View);
+			SetField(generator, "_removePlateUIView", removeUi);
+			SetField(generator, "_moveAntenn", moveAntenna);
+			SetField(generator, "_selectMetalButton", selectMetalBtn);
+			SetField(generator, "_selectDielectricButton", selectDielectricBtn);
+			// Exact serialized ranges from Lab3.unity: length [1, 200] mm, thickness [0.1, 5] mm, epsilon [2, 10]
+			SetField(generator, "_lengthMinValue", 1f);
+			SetField(generator, "_lengthMaxValue", 200f);
+			SetField(generator, "_thicknessMinValue", 0.1f);
+			SetField(generator, "_thicknessMaxValue", 5f);
+			SetField(generator, "_resistanceMinValue", 2f);
+			SetField(generator, "_resistanceMaxValue", 10f);
+			SetField(generator, "_metalPlate", metalPlate);
+			SetField(generator, "_dielectricPlate", dielectricPlate);
+			SetField(generator, "_moveDuration", 0.5f);
+			SetField(generator, "_virtualCamera", vcam);
+
+			return new Lab3StationRig
+			{
+				Calculation = calc,
+				Antenna = antenna,
+				AntennaRotateTransform = rotatePart.transform,
+				PlateGenerator = generator,
+				PlateUi = uiRig,
+				RemovePlateUi = removeUi,
+				RemovePlateButton = removeBtn,
+				MoveAntennaTransform = moveAntenna,
+				SelectMetalButton = selectMetalBtn,
+				SelectDielectricButton = selectDielectricBtn,
+				MetalPlate = metalPlate,
+				DielectricPlate = dielectricPlate,
+				VirtualCamera = vcam,
+				InputController = inputController,
+				RoutineService = routineService
+			};
+		}
+
+		private struct Lab4PowerRig
+		{
+			public PowerUnit PowerUnit;
+			public Lab4Calculation Calculation;
+			public Component RotatableAntenna;
+			public Component PowerToggle;
+			public MeshRenderer PowerLamp;
+			public Component PowerHandle;
+			public TextMeshProUGUI PowerText;
+			public Transform Arrow;
+			public Component WireChanger;
+			public ChangeWiresUIView ChangeWiresUi;
+			public Button ConfirmChangeButton;
+			public Button CancelChangeButton;
+			public GameObject GeneratorWire;
+			public GameObject ReceiverWire;
+			public List<GameObject> GeneratorPathOriginal;
+			public List<GameObject> ReceiverPathOriginal;
+			public InputController InputController;
+		}
+
+		private Lab4PowerRig CreateLab4PowerRig()
+		{
+			InputController inputController = CreateAndRegisterServices(out _);
+
+			GameObject root = CreateTrackedGameObject("Lab4PowerUnitRoot");
+			PowerUnit powerUnit = root.AddComponent<PowerUnit>();
+			Lab4Calculation calc = root.AddComponent<Lab4Calculation>();
+
+			// Match Lab4.unity: antenna rotates around Z (0,0,1), power handle rotates around X (1,0,0) with AngleRange=90
+			Component antenna = CreateInfiniteRotatePart("Lab4RotatableAntenna", Vector3.forward, 0f);
+			Component powerToggle = CreateToggle("Lab4PowerToggle");
+			MeshRenderer powerLamp = CreateIndicatorRenderer("Lab4PowerLamp");
+			Component powerHandle = CreateRotateHandle("Lab4PowerHandle", Vector3.right, 90f);
+			TextMeshProUGUI powerText = CreateTrackedGameObject("Lab4PowerText").AddComponent<TextMeshProUGUI>();
+			Transform arrow = CreateTrackedGameObject("Lab4PowerArrow").transform;
+			Component wireChanger = CreateInteractableButton("Lab4WireChanger");
+
+			GameObject changeWiresGo = CreateTrackedGameObject("Lab4ChangeWiresUi");
+			ChangeWiresUIView changeWiresUi = changeWiresGo.AddComponent<ChangeWiresUIView>();
+			Button confirmBtn = CreateButton("Lab4ConfirmChangeWires");
+			Button cancelBtn = CreateButton("Lab4CancelChangeWires");
+			SetField(changeWiresUi, "_confirmChangeButton", confirmBtn);
+			SetField(changeWiresUi, "_cancelChangeButton", cancelBtn);
+			changeWiresGo.SetActive(false);
+
+			GameObject genWire = CreateTrackedGameObject("Lab4GeneratorWire");
+			GameObject recWire = CreateTrackedGameObject("Lab4ReceiverWire");
+
+			var genPath = new List<GameObject>
+			{
+				CreateTrackedGameObject("GenWP0"),
+				CreateTrackedGameObject("GenWP1"),
+				CreateTrackedGameObject("GenWP2")
+			};
+			genPath[0].transform.position = new Vector3(0f, 0f, 0f);
+			genPath[1].transform.position = new Vector3(0f, 1f, 1f);
+			genPath[2].transform.position = new Vector3(0f, 0f, 2f);
+
+			var recPath = new List<GameObject>
+			{
+				CreateTrackedGameObject("RecWP0"),
+				CreateTrackedGameObject("RecWP1"),
+				CreateTrackedGameObject("RecWP2")
+			};
+			recPath[0].transform.position = new Vector3(1f, 0f, 0f);
+			recPath[1].transform.position = new Vector3(1f, 1f, 1f);
+			recPath[2].transform.position = new Vector3(1f, 0f, 2f);
+
+			SetField(powerUnit, "_rotatableAntenna", antenna);
+			SetField(powerUnit, "_powerToggle", powerToggle);
+			SetField(powerUnit, "_powerMeshRenderer", powerLamp);
+			SetField(powerUnit, "_powerHandle", powerHandle);
+			SetField(powerUnit, "_defaultPower", 0f);
+			SetField(powerUnit, "_maxPower", 1f);
+			SetField(powerUnit, "_minPower", 0f);
+			SetField(powerUnit, "_powerText", powerText);
+			SetField(powerUnit, "_arrowAngleRange", 50f);
+			SetField(powerUnit, "_arrow", arrow);
+			SetField(powerUnit, "_arrowSpeedFactor", 1);
+			SetField(powerUnit, "_arrowSpeedToTarget", 1f);
+			SetField(powerUnit, "_wireChanger", wireChanger);
+			SetField(powerUnit, "_changeWireUiView", changeWiresUi);
+			SetField(powerUnit, "calculator", calc);
+			powerUnit.animationTime = 1f;
+			powerUnit.GeneratorWire = genWire;
+			powerUnit.ReceiverWire = recWire;
+			powerUnit.GeneratorWirePath = new List<GameObject>(genPath);
+			powerUnit.ReceiverWirePath = new List<GameObject>(recPath);
+
+			SetField(calc, "powerUnit", powerUnit);
+
+			return new Lab4PowerRig
+			{
+				PowerUnit = powerUnit,
+				Calculation = calc,
+				RotatableAntenna = antenna,
+				PowerToggle = powerToggle,
+				PowerLamp = powerLamp,
+				PowerHandle = powerHandle,
+				PowerText = powerText,
+				Arrow = arrow,
+				WireChanger = wireChanger,
+				ChangeWiresUi = changeWiresUi,
+				ConfirmChangeButton = confirmBtn,
+				CancelChangeButton = cancelBtn,
+				GeneratorWire = genWire,
+				ReceiverWire = recWire,
+				GeneratorPathOriginal = genPath,
+				ReceiverPathOriginal = recPath,
+				InputController = inputController
+			};
+		}
+
+		#endregion
+
+		#region Lab 3 Integration Tests (Plate, PlateUiView, RemovePlateUIView, PlateGenerator -> Lab3Calculation)
+
+		[Test]
+		public void Plate_SetSizeInitHideAndMoveToAntenna_WorkWithMillimeterToMeterScale()
+		{
+			Plate plate = CreatePlate("UnitTestPlate", startZ: 0.4f, endZ: 1.4f);
+
+			// SetSize converts mm -> m into localScale = (1, thickness_m, length_m)
+			plate.SetSize(length: 80f, thickness: 2.5f);
+			Assert.AreEqual(1f, plate.transform.localScale.x, 1e-6f);
+			Assert.AreEqual(0.0025f, plate.transform.localScale.y, 1e-6f);
+			Assert.AreEqual(0.080f, plate.transform.localScale.z, 1e-6f);
+
+			// Init initializes PlateMovementInteractable cleanly
+			Assert.DoesNotThrow(() => plate.Init());
+
+			// MoveToAntenna tweens Z to MovementInteractable.StartPoint.position.z and fires callback on completion
+			int callbackCount = 0;
+			plate.MoveToAntenna(0.5f, () => callbackCount++);
+			DOTween.CompleteAll(withCallbacks: true);
+
+			Assert.AreEqual(1, callbackCount);
+			Assert.AreEqual(0.4f, plate.transform.position.z, 1e-4f);
+
+			// Hide deactivates GameObject
+			Assert.IsTrue(plate.gameObject.activeSelf);
+			plate.Hide();
+			Assert.IsFalse(plate.gameObject.activeSelf);
+		}
+
+		[Test]
+		public void PlateUiView_ClampsBoundsParsesLocaleSafeTextAndGatesCreateButton()
+		{
+			PlateUiRig rig = CreatePlateUiRig("PlateUiUnit");
+
+			int createClicks = 0;
+			int backClicks = 0;
+			float lastLength = -1f;
+			float lastThickness = -1f;
+			float lastResistance = -1f;
+
+			rig.View.Init(
+				() => createClicks++,
+				() => backClicks++,
+				lengthMinValue: 1f,
+				lengthMaxValue: 200f,
+				thicknessMinValue: 0.1f,
+				thicknessMaxValue: 5f,
+				resistanceMinValue: 2f,
+				resistanceMaxValue: 10f);
+
+			rig.View.LengthChanged += v => lastLength = v;
+			rig.View.ThicknessChanged += v => lastThickness = v;
+			rig.View.ResistanceChanged += v => lastResistance = v;
+
+			Assert.IsFalse(rig.CreateButton.interactable);
+
+			// SelectMetalPlate hides resistance group, sets Russian title, and WaitAllConfigured(true) waits for length & thickness
+			rig.View.SelectMetalPlate();
+			Assert.IsFalse(rig.ResistanceContainer.activeSelf);
+			Assert.IsFalse(rig.CreateButton.interactable);
+			Assert.AreEqual("Размеры металлической пластинки", rig.TitleText.text);
+
+			IEnumerator waitMetal = (IEnumerator)InvokeMethod(rig.View, "WaitAllConfigured", true);
+			Assert.IsTrue(waitMetal.MoveNext());
+			WaitWhile metalPredicate = waitMetal.Current as WaitWhile;
+			Assert.IsNotNull(metalPredicate);
+			Assert.IsTrue(metalPredicate.keepWaiting, "Should wait until length and thickness are configured");
+
+			// Slider values emit millimeters directly (no /1000 scaling)
+			rig.LengthSlider.value = 50f;
+			Assert.AreEqual(50f, lastLength, 1e-5f);
+			Assert.AreEqual(50f.ToString("F", CultureInfo.CurrentCulture), rig.LengthText.text);
+			Assert.IsTrue(metalPredicate.keepWaiting, "Should still wait until thickness is configured");
+
+			// Locale-safe text parsing: dot decimal, comma decimal, clamping, and invalid strings
+			rig.ThicknessText.text = "2.5";
+			Assert.AreEqual(2.5f, lastThickness, 1e-4f);
+			Assert.AreEqual(2.5f, rig.ThicknessSlider.value, 1e-4f);
+			Assert.IsFalse(metalPredicate.keepWaiting, "Metal plate only needs length + thickness");
+			Assert.IsFalse(waitMetal.MoveNext());
+			Assert.IsTrue(rig.CreateButton.interactable);
+
+			// Comma decimal input works regardless of system locale
+			rig.ThicknessText.text = "1,75";
+			Assert.AreEqual(1.75f, lastThickness, 1e-4f);
+
+			// Clamping to [min, max] bounds
+			rig.LengthText.text = "999";
+			Assert.AreEqual(200f, lastLength, 1e-4f);
+			Assert.AreEqual(200f, rig.LengthSlider.value, 1e-4f);
+
+			rig.ThicknessText.text = "0.001";
+			Assert.AreEqual(0.1f, lastThickness, 1e-4f);
+			Assert.AreEqual(0.1f, rig.ThicknessSlider.value, 1e-4f);
+
+			// Empty / non-numeric input does not throw or overwrite last valid value
+			Assert.DoesNotThrow(() =>
+			{
+				rig.LengthText.text = "";
+				rig.LengthText.text = "-";
+				rig.LengthText.text = "not_a_number";
+			});
+			Assert.AreEqual(200f, lastLength, 1e-4f);
+
+			// SelectDielectricPlate shows resistance group, sets Russian title, and waits for resistance too
+			rig.View.SelectDielectricPlate();
+			Assert.IsTrue(rig.ResistanceContainer.activeSelf);
+			Assert.IsFalse(rig.CreateButton.interactable);
+			Assert.AreEqual("Параметры диэлектрической пластинки", rig.TitleText.text);
+
+			IEnumerator waitDielectric = (IEnumerator)InvokeMethod(rig.View, "WaitAllConfigured", false);
+			Assert.IsTrue(waitDielectric.MoveNext());
+			WaitWhile dielectricPredicate = waitDielectric.Current as WaitWhile;
+			Assert.IsNotNull(dielectricPredicate);
+			Assert.IsTrue(dielectricPredicate.keepWaiting, "Dielectric plate must wait until resistance (epsilon) is configured");
+
+			rig.ResistanceSlider.value = 4.5f;
+			Assert.AreEqual(4.5f, lastResistance, 1e-4f);
+			Assert.IsFalse(dielectricPredicate.keepWaiting);
+			Assert.IsFalse(waitDielectric.MoveNext());
+			Assert.IsTrue(rig.CreateButton.interactable);
+
+			// Clamping resistance to [2, 10]
+			rig.ResistanceText.text = "25";
+			Assert.AreEqual(10f, lastResistance, 1e-4f);
+
+			// Button callbacks
+			rig.CreateButton.onClick.Invoke();
+			rig.BackButton.onClick.Invoke();
+			Assert.AreEqual(1, createClicks);
+			Assert.AreEqual(1, backClicks);
+		}
+
+		[Test]
+		public void RemovePlateUIView_AddListener_InvokesCallbackOnClick()
+		{
+			GameObject go = CreateTrackedGameObject("RemovePlateViewTest");
+			RemovePlateUIView view = go.AddComponent<RemovePlateUIView>();
+			Button btn = CreateButton("RemoveBtn");
+			SetField(view, "_button", btn);
+
+			int clicks = 0;
+			view.AddListener(() => clicks++);
+
+			btn.onClick.Invoke();
+			btn.onClick.Invoke();
+
+			Assert.AreEqual(2, clicks);
+		}
+
+		[Test]
+		public void Lab3Station_MetalPlateFlow_PassesMillimetersWithoutDoubleDivisionAndResetsOnRemove()
+		{
+			const float hornAngleDeg = 35f;
+			const float frequencyMHz = 9000f;
+			const float powerFactor = 1.3f;
+			const float lengthMm = 50f;
+			const float thicknessMm = 2f;
+
+			Lab3StationRig rig = CreateLab3StationRig(hornAngleDeg);
+			rig.PlateGenerator.Init();
+
+			// Init parents plates to _moveAntenn, hides RemovePlateUIView, and sets EmptyPhaseShiftPlate
+			Assert.AreEqual(rig.MoveAntennaTransform, rig.MetalPlate.transform.parent);
+			Assert.AreEqual(rig.MoveAntennaTransform, rig.DielectricPlate.transform.parent);
+			Assert.IsFalse(rig.RemovePlateUi.gameObject.activeSelf);
+			Assert.AreEqual(EmptyPlateType, GetField<PhaseShiftPlate>(rig.Calculation, "_phaseShiftPlate").GetType());
+
+			// Trigger metal plate selection via InteractableButton
+			UnityEvent metalClicked = GetField<UnityEvent>(rig.SelectMetalButton, "<Clicked>k__BackingField");
+			metalClicked.Invoke();
+
+			Assert.IsTrue(rig.InputController.IsUserInputBlocked);
+			Assert.IsTrue(rig.VirtualCamera.gameObject.activeSelf);
+			Assert.AreEqual(PlateType.Metal, GetField<PlateType>(rig.PlateGenerator, "_plateType"));
+
+			// Simulate UI activation after RoutineService wait and set parameters in MILLIMETERS via PlateUiView
+			rig.PlateUi.View.gameObject.SetActive(true);
+			rig.PlateUi.View.SelectMetalPlate();
+			rig.PlateUi.LengthSlider.value = lengthMm;
+			rig.PlateUi.ThicknessSlider.value = thicknessMm;
+
+			// Click Create -> invokes PlateGenerator.Show() -> Lab3Calculation.SetPhaseShiftPlate(Metal, 50, 2, _)
+			rig.PlateUi.CreateButton.onClick.Invoke();
+
+			Assert.IsFalse(rig.PlateUi.View.gameObject.activeSelf);
+			Assert.IsTrue(rig.MetalPlate.gameObject.activeSelf);
+
+			// Verify MetalPhaseShiftPlate received exact meters (0.050 m, 0.002 m) — NO double /1000!
+			PhaseShiftPlate activePlate = GetField<PhaseShiftPlate>(rig.Calculation, "_phaseShiftPlate");
+			Assert.AreEqual(MetalPlateType, activePlate.GetType());
+			Assert.AreEqual(0.050f, GetField<float>(activePlate, "PlateLength"), 1e-6f);
+			Assert.AreEqual(0.002f, GetField<float>(activePlate, "PlateThickness"), 1e-6f);
+
+			// Verify CalculateValue matches Lab3Math reference for (0.050 m, 0.002 m) across multiple horn angles
+			double lambda = Lab3Math.ComputeFreeSpaceWavelengthFromMHz(frequencyMHz);
+			foreach (float angleDeg in new[] { 0f, 35f, 70f, 125f })
+			{
+				rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, angleDeg);
+				float actual = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
+
+				double expectedMmConvertedOnce = Lab3Math.ComputeCalculatorValue(
+					powerFactor,
+					Lab3Math.ComputeMetalSignalLevel(Lab3Math.DegreesToRadians(angleDeg), lambda, 0.050, 0.002));
+
+				Assert.AreEqual(expectedMmConvertedOnce, actual, 1e-5,
+					$"Metal plate CalculateValue mismatch at theta={angleDeg} deg");
+			}
+
+			// Explicitly verify result differs substantially from the buggy double-divided-by-1000 value
+			// (0.000050 m, 0.000002 m), tested at theta = 135 deg (orthogonal to 45 deg where tiny plate nears zero).
+			rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, 135f);
+			float actualAt135 = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
+			double buggyDoubleDivided = Lab3Math.ComputeCalculatorValue(
+				powerFactor,
+				Lab3Math.ComputeMetalSignalLevel(Lab3Math.DegreesToRadians(135.0), lambda, 0.000050, 0.000002));
+			Assert.Greater(Math.Abs(actualAt135 - buggyDoubleDivided), 0.25,
+				"Actual signal must not match double-divided (mm/1000/1000) plate dimensions");
+
+			// Restore theta = 35 deg for post-removal empty-plate verification
+			rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, 35f);
+
+			// Complete MoveToAntenna tween -> OnPlateMoved subscribes FinishPlateInserting -> simulate insert finish
+			DOTween.CompleteAll(withCallbacks: true);
+			InvokeMethod(rig.MetalPlate.MovementInteractable, "FinishChanging");
+
+			Assert.IsFalse(rig.VirtualCamera.gameObject.activeSelf);
+			Assert.IsFalse(rig.InputController.IsUserInputBlocked);
+			Assert.IsTrue(rig.RemovePlateUi.gameObject.activeSelf);
+
+			// Click RemovePlateUIView -> hides plate, hides remove UI, and resets Lab3Calculation to PlateType.None
+			rig.RemovePlateButton.onClick.Invoke();
+
+			Assert.IsFalse(rig.MetalPlate.gameObject.activeSelf);
+			Assert.IsFalse(rig.RemovePlateUi.gameObject.activeSelf);
+			Assert.AreEqual(EmptyPlateType, GetField<PhaseShiftPlate>(rig.Calculation, "_phaseShiftPlate").GetType());
+
+			double expectedEmpty = Lab3Math.ComputeCalculatorValue(
+				powerFactor,
+				Lab3Math.ComputeEmptySignalLevel(Lab3Math.DegreesToRadians(35.0)));
+			Assert.AreEqual(expectedEmpty, rig.Calculation.CalculateValue(powerFactor, frequencyMHz), 1e-5);
+		}
+
+		[Test]
+		public void Lab3Station_DielectricPlateFlow_PassesMillimetersAndEpsilonWithoutDoubleDivisionAndResetsOnRemove()
+		{
+			const float frequencyMHz = 9000f;
+			const float powerFactor = 1.1f;
+			const float lengthMm = 25f;
+			const float thicknessMm = 2f;
+			const float epsilon = 4.5f;
+
+			Lab3StationRig rig = CreateLab3StationRig(antennaAngleDeg: 20f);
+			rig.PlateGenerator.Init();
+
+			// Select dielectric plate
+			UnityEvent dielectricClicked = GetField<UnityEvent>(rig.SelectDielectricButton, "<Clicked>k__BackingField");
+			dielectricClicked.Invoke();
+			Assert.AreEqual(PlateType.Dielectric, GetField<PlateType>(rig.PlateGenerator, "_plateType"));
+
+			// Configure length (mm), thickness (mm), and epsilon via PlateUiView
+			rig.PlateUi.View.gameObject.SetActive(true);
+			rig.PlateUi.View.SelectDielectricPlate();
+			rig.PlateUi.LengthSlider.value = lengthMm;
+			rig.PlateUi.ThicknessSlider.value = thicknessMm;
+			rig.PlateUi.ResistanceSlider.value = epsilon;
+
+			// Create plate -> PlateGenerator.Show() -> Lab3Calculation.SetPhaseShiftPlate(Dielectric, 25, 2, 4.5)
+			rig.PlateUi.CreateButton.onClick.Invoke();
+
+			Assert.IsTrue(rig.DielectricPlate.gameObject.activeSelf);
+
+			PhaseShiftPlate activePlate = GetField<PhaseShiftPlate>(rig.Calculation, "_phaseShiftPlate");
+			Assert.AreEqual(DielectricPlateType, activePlate.GetType());
+			Assert.AreEqual(0.025f, GetField<float>(activePlate, "PlateLength"), 1e-6f);
+			Assert.AreEqual(0.002f, GetField<float>(activePlate, "PlateThickness"), 1e-6f);
+			Assert.AreEqual(epsilon, GetField<double>(activePlate, "_resistance"), 1e-5);
+
+			double lambda = Lab3Math.ComputeFreeSpaceWavelengthFromMHz(frequencyMHz);
+			foreach (float angleDeg in new[] { 0f, 30f, 60f, 110f })
+			{
+				rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, angleDeg);
+				float actual = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
+
+				double expected = Lab3Math.ComputeCalculatorValue(
+					powerFactor,
+					Lab3Math.ComputeDielectricSignalLevel(
+						Lab3Math.DegreesToRadians(angleDeg), lambda, 0.025, 0.002, epsilon));
+
+				Assert.AreEqual(expected, actual, 1e-5,
+					$"Dielectric plate CalculateValue mismatch at theta={angleDeg} deg");
+			}
+
+			// Explicitly verify it diverges from double-divided (0.000025 m, 0.000002 m) and wrong epsilon (2.0)
+			rig.AntennaRotateTransform.rotation = Quaternion.Euler(0f, 0f, 60f);
+			float actualAt60 = rig.Calculation.CalculateValue(powerFactor, frequencyMHz);
+			double buggyDoubleDivided = Lab3Math.ComputeCalculatorValue(
+				powerFactor,
+				Lab3Math.ComputeDielectricSignalLevel(
+					Lab3Math.DegreesToRadians(60.0), lambda, 0.000025, 0.000002, epsilon));
+			double wrongEpsilon = Lab3Math.ComputeCalculatorValue(
+				powerFactor,
+				Lab3Math.ComputeDielectricSignalLevel(
+					Lab3Math.DegreesToRadians(60.0), lambda, 0.025, 0.002, 2.0));
+
+			Assert.Greater(Math.Abs(actualAt60 - buggyDoubleDivided), 0.05,
+				"Dielectric calculation must not double-divide mm by 1000");
+			Assert.Greater(Math.Abs(actualAt60 - wrongEpsilon), 0.05,
+				"Dielectric calculation must use exact epsilon passed from PlateUiView");
+
+			// Complete tween, finish inserting, then remove plate -> resets to PlateType.None
+			DOTween.CompleteAll(withCallbacks: true);
+			InvokeMethod(rig.DielectricPlate.MovementInteractable, "FinishChanging");
+			Assert.IsTrue(rig.RemovePlateUi.gameObject.activeSelf);
+
+			rig.RemovePlateButton.onClick.Invoke();
+			Assert.IsFalse(rig.DielectricPlate.gameObject.activeSelf);
+			Assert.IsFalse(rig.RemovePlateUi.gameObject.activeSelf);
+			Assert.AreEqual(EmptyPlateType, GetField<PhaseShiftPlate>(rig.Calculation, "_phaseShiftPlate").GetType());
+		}
+
+		[Test]
+		public void Lab3Station_BackButton_ClosesUiDeactivatesCameraAndUnblocksInput()
+		{
+			Lab3StationRig rig = CreateLab3StationRig();
+			rig.PlateGenerator.Init();
+
+			UnityEvent metalClicked = GetField<UnityEvent>(rig.SelectMetalButton, "<Clicked>k__BackingField");
+			metalClicked.Invoke();
+			rig.PlateUi.View.gameObject.SetActive(true);
+
+			Assert.IsTrue(rig.InputController.IsUserInputBlocked);
+			Assert.IsTrue(rig.VirtualCamera.gameObject.activeSelf);
+
+			rig.PlateUi.BackButton.onClick.Invoke();
+
+			Assert.IsFalse(rig.PlateUi.View.gameObject.activeSelf);
+			Assert.IsFalse(rig.VirtualCamera.gameObject.activeSelf);
+			Assert.IsFalse(rig.InputController.IsUserInputBlocked);
+		}
+
+		#endregion
+
+		#region Lab 4 Integration Tests (PowerUnit, ChangeWiresUIView, ConnectorChoiceUIVIew -> Lab4Calculation)
+
+		[Test]
+		public void PowerUnit_Init_SamplesThetaInitIn110To130DegAndReversesWirePathsOnce()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+
+			var distinctThetas = new HashSet<float>();
+			for (int i = 0; i < 60; i++)
+			{
+				// Reset wire paths to original order before each Init
+				rig.PowerUnit.GeneratorWirePath = new List<GameObject>(rig.GeneratorPathOriginal);
+				rig.PowerUnit.ReceiverWirePath = new List<GameObject>(rig.ReceiverPathOriginal);
+
+				RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+
+				float thetaInit = GetField<float>(rig.PowerUnit, "startPolarizationAngle");
+				Assert.GreaterOrEqual(thetaInit, (float)Lab4Math.MinInitialPolarizationAngleDeg,
+					$"Iteration {i}: theta_init < 110 deg");
+				Assert.LessOrEqual(thetaInit, (float)Lab4Math.MaxInitialPolarizationAngleDeg,
+					$"Iteration {i}: theta_init > 130 deg");
+
+				// Power starts OFF (I = 0) so GetPolarizationAngle() equals theta_init immediately
+				Assert.IsFalse(rig.PowerUnit.IsEnable);
+				Assert.AreEqual(thetaInit, rig.PowerUnit.GetPolarizationAngle(), 1e-4f);
+
+				// Init reverses GeneratorWirePath and ReceiverWirePath once (so first ChangeWires restores start->end)
+				Assert.AreSame(rig.GeneratorPathOriginal[2], rig.PowerUnit.GeneratorWirePath[0]);
+				Assert.AreSame(rig.GeneratorPathOriginal[0], rig.PowerUnit.GeneratorWirePath[2]);
+				Assert.AreSame(rig.ReceiverPathOriginal[2], rig.PowerUnit.ReceiverWirePath[0]);
+				Assert.AreSame(rig.ReceiverPathOriginal[0], rig.PowerUnit.ReceiverWirePath[2]);
+
+				distinctThetas.Add(thetaInit);
+			}
+
+			Assert.Greater(distinctThetas.Count, 10, "PowerUnit.Init() should randomize theta_init across runs");
+		}
+
+		[Test]
+		public void PowerUnit_GetPolarizationAngle_MatchesLab4MathForCurrentSweepAndPowerToggleOff()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+
+			float thetaInit = GetField<float>(rig.PowerUnit, "startPolarizationAngle");
+			Assert.GreaterOrEqual(thetaInit, 110f);
+			Assert.LessOrEqual(thetaInit, 130f);
+
+			// 1. Power toggle OFF with non-zero handle position -> current is 0 A, beta == theta_init
+			InvokeMethod(rig.PowerHandle, "SetDefaultValue", 0.65f, 0f, 1f);
+			rig.PowerUnit.Update();
+
+			Assert.IsFalse(rig.PowerUnit.IsEnable);
+			Assert.AreEqual(0f, GetField<float>(rig.PowerUnit, "_currentPower"), 1e-5f);
+			Assert.AreEqual($"{0f:0.00}", rig.PowerText.text);
+			Assert.AreEqual(thetaInit, rig.PowerUnit.GetPolarizationAngle(), 1e-4f);
+
+			// 2. Power toggle ON -> sweep I in [0, 1] A and verify exact match to Lab4Math.CalculatePolarizationAngleDeg
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.ToggleEnabling(true));
+			Assert.IsTrue(rig.PowerUnit.IsEnable);
+
+			float[] testCurrents = { 0f, 0.1f, 0.15f, 0.35f, 0.5f, 0.75f, 1.0f };
+			float previousBeta = float.NegativeInfinity;
+
+			foreach (float targetCurrent in testCurrents)
+			{
+				InvokeMethod(rig.PowerHandle, "SetDefaultValue", targetCurrent, 0f, 1f);
+				float handleCurrent = (float)InvokeMethod(rig.PowerHandle, "GetValue");
+				Assert.AreEqual(targetCurrent, handleCurrent, 1e-2f);
+
+				rig.PowerUnit.Update();
+
+				Assert.AreEqual($"{handleCurrent:0.00}", rig.PowerText.text);
+
+				double expectedBeta = Lab4Math.CalculatePolarizationAngleDeg(thetaInit, handleCurrent);
+				float actualBeta = rig.PowerUnit.GetPolarizationAngle();
+
+				Assert.AreEqual((float)expectedBeta, actualBeta, 1e-3f,
+					$"GetPolarizationAngle mismatch at I={handleCurrent:F3} A");
+				Assert.Greater(actualBeta, previousBeta,
+					$"Polarization angle must strictly increase with current (I={handleCurrent:F3} A)");
+				previousBeta = actualBeta;
+			}
+
+			// 3. Turn power toggle back OFF -> Update resets current to 0 and returns theta_init
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.ToggleEnabling(false));
+			rig.PowerUnit.Update();
+
+			Assert.IsFalse(rig.PowerUnit.IsEnable);
+			Assert.AreEqual(0f, GetField<float>(rig.PowerUnit, "_currentPower"), 1e-5f);
+			Assert.AreEqual(thetaInit, rig.PowerUnit.GetPolarizationAngle(), 1e-4f);
+		}
+
+		[Test]
+		public void PowerUnit_GetRotation_ReturnsDegreesAndIntegratesWithLab4Calculation()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+			rig.Calculation.Init();
+
+			// Pin deterministic theta_init on PowerUnit and a DIFFERENT fallback value on Lab4Calculation
+			// to prove Lab4Calculation uses PowerUnit's live beta(I), not its own fallback field.
+			const float powerUnitThetaInit = 124f;
+			const float calcFallbackTheta = 110f;
+			const float gammaDb = 15f;
+			SetField(rig.PowerUnit, "startPolarizationAngle", powerUnitThetaInit);
+			SetField(rig.Calculation, "initialPolarizationAngle", calcFallbackTheta);
+			SetField(rig.Calculation, "ferriteDiff", gammaDb);
+
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.ToggleEnabling(true));
+			InvokeMethod(rig.PowerHandle, "SetDefaultValue", 0.5f, 0f, 1f);
+			float currentAmp = (float)InvokeMethod(rig.PowerHandle, "GetValue");
+			rig.PowerUnit.Update();
+
+			double expectedBeta = Lab4Math.CalculatePolarizationAngleDeg(powerUnitThetaInit, currentAmp);
+			Assert.AreEqual((float)expectedBeta, rig.PowerUnit.GetPolarizationAngle(), 1e-3f);
+
+			// Sweep horn rotation angles in degrees and verify GetRotation() and Lab4Calculation.CalculateValue
+			float[] testAnglesDeg = { 0f, 30f, 45f, 90f, 135f, 180f, 270f };
+			foreach (float angleDeg in testAnglesDeg)
+			{
+				InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", angleDeg);
+				float reportedRotation = rig.PowerUnit.GetRotation();
+				Assert.AreEqual(angleDeg, reportedRotation, 1e-2f, $"GetRotation() mismatch at {angleDeg} deg");
+
+				float calcVal = rig.Calculation.CalculateValue(PowerFactor: 40f, Frequency: 9000f);
+				Assert.AreEqual((float)expectedBeta, rig.Calculation.PolarizationAngleDeg, 1e-3f);
+				Assert.AreEqual(reportedRotation, rig.Calculation.HornAngleDeg, 1e-3f);
+
+				double expectedSignal = Lab4Math.CalculateSignalSquaredFromCurrent(
+					generatorAttenuationDb: 40.0,
+					hornAngleDeg: reportedRotation,
+					initialPolarizationAngleDeg: powerUnitThetaInit,
+					currentAmp: currentAmp,
+					ferriteAttenuationDiffDb: gammaDb,
+					reversed: false);
+
+				Assert.AreEqual((float)expectedSignal, calcVal, 1e-4f,
+					$"Lab4Calculation.CalculateValue mismatch at horn angle {angleDeg} deg");
+			}
+
+			// Verify peak at theta == beta(I) and null at theta == beta(I) + 90 deg
+			InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", (float)expectedBeta);
+			Assert.AreEqual(1f, rig.Calculation.CalculateValue(40f, 9000f), 1e-3f);
+
+			InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", (float)(expectedBeta + 90.0));
+			Assert.AreEqual(0f, rig.Calculation.CalculateValue(40f, 9000f), 1e-3f);
+		}
+
+		[Test]
+		public void PowerUnit_ChangeWires_TogglesReversedScalesSignalBy10PowGammaOver10AndGuardsReentrancy()
+		{
+			Lab4PowerRig rig = CreateLab4PowerRig();
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.Init());
+			rig.Calculation.Init();
+
+			RunAllowingEditModeMaterialLog(() => rig.PowerUnit.ToggleEnabling(true));
+			InvokeMethod(rig.PowerHandle, "SetDefaultValue", 0.4f, 0f, 1f);
+			rig.PowerUnit.Update();
+
+			// Align horn 20 deg off beta so cos^2 != 0
+			float beta = rig.PowerUnit.GetPolarizationAngle();
+			InvokeMethod(rig.RotatableAntenna, "SetDefaultRotation", beta + 20f);
+
+			foreach (float gammaDb in new[] { 10f, 15f, 20f })
+			{
+				SetField(rig.Calculation, "ferriteDiff", gammaDb);
+				rig.Calculation.reversed = false;
+				DOTween.CompleteAll(withCallbacks: false);
+
+				float forwardVal = rig.Calculation.CalculateValue(PowerFactor: 40f, Frequency: 9000f);
+				Assert.Greater(forwardVal, 0.5f);
+
+				// Open change wires menu via InteractableButton
+				UnityEvent wireBtnClicked = GetField<UnityEvent>(rig.WireChanger, "<Clicked>k__BackingField");
+				wireBtnClicked.Invoke();
+				Assert.IsTrue(rig.ChangeWiresUi.gameObject.activeSelf);
+
+				// Confirm wire swap -> flips reversed = true, hides UI, reverses paths back to start->end, starts tween
+				rig.ConfirmChangeButton.onClick.Invoke();
+
+				Assert.IsFalse(rig.ChangeWiresUi.gameObject.activeSelf);
+				Assert.IsTrue(rig.Calculation.reversed);
+				Assert.IsTrue(GetField<bool>(rig.PowerUnit, "_inProcess"));
+
+				// Re-entrancy guard: confirming again while _inProcess == true must NOT flip reversed back
+				rig.ConfirmChangeButton.onClick.Invoke();
+				Assert.IsTrue(rig.Calculation.reversed);
+
+				// Exact attenuation scaling: reversed / forward == 10^(gamma / 10)
+				float reversedVal = rig.Calculation.CalculateValue(PowerFactor: 40f, Frequency: 9000f);
+				double expectedFactor = Math.Pow(10.0, gammaDb / 10.0);
+				Assert.AreEqual(expectedFactor, reversedVal / forwardVal, expectedFactor * 1e-4,
+					$"Reversed/Forward ratio must equal 10^(gamma/10) for gamma={gammaDb} dB");
+
+				double expectedReversed = Lab4Math.CalculateSignalSquared(
+					40.0, rig.PowerUnit.GetRotation(), beta, gammaDb, reversed: true);
+				Assert.AreEqual((float)expectedReversed, reversedVal, (float)(expectedReversed * 1e-4 + 1e-5));
+
+				// Completing the auto-kill sequence despawns it and invokes OnKill -> clears _inProcess
+				Sequence seq = GetField<Sequence>(rig.PowerUnit, "_animationSequence");
+				Assert.IsNotNull(seq);
+				seq.Complete(withCallbacks: true);
+				Assert.IsFalse(GetField<bool>(rig.PowerUnit, "_inProcess"));
+
+				// Swap back to forward -> reversed becomes false and signal returns to forwardVal
+				rig.PowerUnit.OpenChangeWiresMenu();
+				rig.ConfirmChangeButton.onClick.Invoke();
+				Assert.IsFalse(rig.Calculation.reversed);
+				Assert.AreEqual(forwardVal, rig.Calculation.CalculateValue(40f, 9000f), 1e-5f);
+
+				// Finish second sequence so _inProcess resets cleanly for the next iteration
+				Sequence backSeq = GetField<Sequence>(rig.PowerUnit, "_animationSequence");
+				Assert.IsNotNull(backSeq);
+				backSeq.Complete(withCallbacks: true);
+				Assert.IsFalse(GetField<bool>(rig.PowerUnit, "_inProcess"));
+			}
+
+			// Cancel button hides menu, preserves reversed flag, and unblocks user input
+			rig.InputController.BlockUserInput(true);
+			rig.PowerUnit.OpenChangeWiresMenu();
+			Assert.IsTrue(rig.ChangeWiresUi.gameObject.activeSelf);
+			bool reversedBeforeCancel = rig.Calculation.reversed;
+
+			rig.CancelChangeButton.onClick.Invoke();
+
+			Assert.IsFalse(rig.ChangeWiresUi.gameObject.activeSelf);
+			Assert.AreEqual(reversedBeforeCancel, rig.Calculation.reversed);
+			Assert.IsFalse(rig.InputController.IsUserInputBlocked);
+		}
+
+		[Test]
+		public void ChangeWiresUIView_And_ConnectorChoiceUIVIew_WireButtonCallbacksCleanly()
+		{
+			// 1. ChangeWiresUIView
+			GameObject wiresGo = CreateTrackedGameObject("ChangeWiresUiUnit");
+			ChangeWiresUIView wiresView = wiresGo.AddComponent<ChangeWiresUIView>();
+			Button confirmBtn = CreateButton("ConfirmWiresBtn");
+			Button cancelBtn = CreateButton("CancelWiresBtn");
+			SetField(wiresView, "_confirmChangeButton", confirmBtn);
+			SetField(wiresView, "_cancelChangeButton", cancelBtn);
+
+			int confirmCount = 0;
+			int cancelCount = 0;
+			wiresView.Init(() => confirmCount++, () => cancelCount++);
+
+			confirmBtn.onClick.Invoke();
+			Assert.AreEqual(1, confirmCount);
+			Assert.AreEqual(0, cancelCount);
+
+			cancelBtn.onClick.Invoke();
+			Assert.AreEqual(1, confirmCount);
+			Assert.AreEqual(1, cancelCount);
+
+			// Null-button safety on bare ChangeWiresUIView
+			ChangeWiresUIView bareWires = CreateTrackedGameObject("BareChangeWiresUi").AddComponent<ChangeWiresUIView>();
+			Assert.DoesNotThrow(() => bareWires.Init(() => { }, () => { }));
+
+			// 2. ConnectorChoiceUIVIew
+			GameObject connGo = CreateTrackedGameObject("ConnectorChoiceUiUnit");
+			ConnectorChoiceUIVIew connView = connGo.AddComponent<ConnectorChoiceUIVIew>();
+			Button backBtn = CreateButton("ConnectorBackBtn");
+			Button smoothBtn = CreateButton("ConnectorSmoothBtn");
+			Button steppedBtn = CreateButton("ConnectorSteppedBtn");
+			SetField(connView, "_backButton", backBtn);
+			SetField(connView, "_smoothButton", smoothBtn);
+			SetField(connView, "_steppedButton", steppedBtn);
+
+			int smoothCount = 0;
+			int steppedCount = 0;
+			int backCount = 0;
+			connView.Init(() => smoothCount++, () => steppedCount++, () => backCount++);
+
+			smoothBtn.onClick.Invoke();
+			Assert.AreEqual(1, smoothCount);
+			Assert.AreEqual(0, steppedCount);
+			Assert.AreEqual(0, backCount);
+
+			steppedBtn.onClick.Invoke();
+			Assert.AreEqual(1, smoothCount);
+			Assert.AreEqual(1, steppedCount);
+			Assert.AreEqual(0, backCount);
+
+			backBtn.onClick.Invoke();
+			Assert.AreEqual(1, smoothCount);
+			Assert.AreEqual(1, steppedCount);
+			Assert.AreEqual(1, backCount);
+
+			// Null-button safety on bare ConnectorChoiceUIVIew
+			ConnectorChoiceUIVIew bareConn = CreateTrackedGameObject("BareConnectorChoiceUi").AddComponent<ConnectorChoiceUIVIew>();
+			Assert.DoesNotThrow(() => bareConn.Init(() => { }, () => { }, () => { }));
+		}
+
+		#endregion
+	}
+}

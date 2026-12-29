@@ -11,10 +11,7 @@ namespace WaveProject.UI
 
 		public void AddListener(Action action)
 		{
-		}
-
-		public RemovePlateUIView()
-		{
+			_button.onClick.AddListener(() => action?.Invoke());
 		}
 	}
 }

@@ -12,14 +12,40 @@ namespace WaveProject
 
 		public override void Connect()
 		{
+			base.Connect();
+			if (station == null)
+			{
+				return;
+			}
+
+			station.loopInsert = loopInsert;
+
+			if (connectorPoint == null)
+			{
+				return;
+			}
+
+			if (connectorPoint.includeLayers == LayerMask.GetMask("Cross"))
+			{
+				station.crossInsert = true;
+			}
+
+			if (connectorPoint.includeLayers == LayerMask.GetMask("Long"))
+			{
+				station.longInsert = true;
+			}
 		}
 
 		public override void Disconnect()
 		{
-		}
+			base.Disconnect();
+			if (station == null)
+			{
+				return;
+			}
 
-		public XR_InsertableController()
-		{
+			station.crossInsert = false;
+			station.longInsert = false;
 		}
 	}
 }
